@@ -34,7 +34,7 @@ volume ./data:/var/lib/tgadmin;
 
 volume /var/run/docker.sock:/var/run/docker.sock (rw) — для перезапуска telemt (вариант A);
 
-env: TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml, TELEMT_CONTAINER_NAME=telemt, TELEMT_RESTART_MODE=docker;
+env: TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml, TELEMT_CONTAINER_NAME=telemt, TELEMT_RESTART_MODE=docker, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_TLS_DOMAIN;
 
 read_only: true, cap_drop: ALL, no-new-privileges, non-root, tmpfs для временных файлов.
 
@@ -74,7 +74,7 @@ docker compose up -d --build.
 Опции: --non-interactive (дефолты из env), --force, --no-start.
 
 1.3. Env (.env.example)
-TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH, TELEMT_CONTAINER_NAME, TELEMT_RESTART_MODE, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT.
+TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH, TELEMT_CONTAINER_NAME, TELEMT_RESTART_MODE, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_TLS_DOMAIN.
 
 2. Хранилище: SQLite (единственное)
 2.1. Принцип
@@ -157,6 +157,10 @@ link_host (домен / IPv4 / IPv6 без скобок) и link_port (1–65535
 Приоритет при пустом поле: UI → env (TELEMT_PUBLIC_HOST/PORT) → telemt [general.links] → автоопределение.
 
 IPv6 в ссылке: [2001:db8::1]:443.
+
+Секрет Fake-TLS в ссылке: `ee` + секрет клиента (32 hex) + `hex(tls_domain)`.
+Домен берётся из живого конфига telemt (`censorship.tls_domain`), фолбэк —
+`TELEMT_TLS_DOMAIN`; префикс/суффикс добавляются только при `general.modes.tls = true`.
 
 Все генераторы ссылок (карточка, массовая выгрузка, CSV) используют link_host + link_port.
 

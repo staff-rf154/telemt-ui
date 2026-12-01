@@ -1,0 +1,38 @@
+# Binaries
+/tgadmin
+/bin/
+/dist/
+
+# Local data
+/data/
+/deploy/data/
+/deploy/.env
+/deploy/telemt/telemt.toml
+/deploy/telemt/secret
+/deploy/telemt/proxy-secret
+/deploy/telemt/tlsfront/
+/deploy/telemt/cache/
+/deploy/telemt/telemt.lock
+/deploy/telemt/telemt.toml.lock
+/deploy/telemt/beobachten.txt
+/deploy/telemt/telemt.limit.json
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/tsconfig.tsbuildinfo
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
+
+# Test / tooling
+*.test
+*.out
+coverage.*
+.playwright/
+/test-results/
+
+# OS / editors
+.DS_Store
+*.swp
+.idea/
+.vscode/

@@ -1,0 +1,105 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+
+vi.mock('@gravity-ui/navigation', () => ({
+  AsideHeader: ({ renderContent }: { renderContent: () => unknown }) => renderContent(),
+}));
+
+function jsonResponse(payload: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : 'Error',
+    headers: new Headers({ 'Content-Type': 'application/json' }),
+    text: async () => JSON.stringify(payload),
+    json: async () => payload,
+  } as Response;
+}
+
+function renderApp(path = '/login') {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('App', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('показывает форму входа, если пользователь не авторизован', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ setup_required: false, authenticated: false }));
+    renderApp('/login');
+
+    expect(await screen.findByText('Вход в панель управления telemt')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeInTheDocument();
+  });
+
+  it('перенаправляет на первичную настройку, если администратор ещё не создан', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ setup_required: true, authenticated: false }));
+    renderApp('/login');
+
+    expect(await screen.findByText('Первый запуск')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Создать администратора' })).toBeInTheDocument();
+  });
+
+  it('после входа открывает список клиентов', async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/auth/status')) {
+        return jsonResponse({ setup_required: false, authenticated: true });
+      }
+      if (url.includes('/api/auth/me')) {
+        return jsonResponse({
+          user: { id: 'u1', username: 'admin', role: 'admin', disabled: false, created_at: '2026-01-01T00:00:00Z', totp_enabled: false },
+          csrf_token: 'csrf',
+          onboarding_required: false,
+          totp_enabled: false,
+          viewer_show_ip: true,
+          telemt_configured: true,
+        });
+      }
+      if (url.includes('/api/telemetry/summary')) {
+        return jsonResponse({
+          clients_total: 0,
+          clients_enabled: 0,
+          countries: 0,
+          foreign_clients: 0,
+          new_countries_24h: 0,
+          risk_events: 0,
+          traffic_in: 0,
+          traffic_out: 0,
+          traffic_total: 0,
+          telemt: { api_url: '', token_set: false, connected: false },
+        });
+      }
+      if (url.includes('/api/clients')) {
+        return jsonResponse({ clients: [], total: 0, page: 1, page_size: 25 });
+      }
+      if (url.includes('/api/telemt/status')) {
+        return jsonResponse({ telemt: { api_url: '', token_set: false, connected: false } });
+      }
+      return jsonResponse({});
+    });
+
+    renderApp('/');
+
+    expect(await screen.findByRole('heading', { name: 'Клиенты' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Клиентов пока нет')).toBeInTheDocument());
+  });
+});

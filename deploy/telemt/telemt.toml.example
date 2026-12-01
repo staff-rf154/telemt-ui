@@ -1,0 +1,39 @@
+[general]
+use_middle_proxy = true
+log_level = "normal"
+data_path = "/etc/telemt"
+proxy_secret_path = "/etc/telemt/secret"
+quota_state_path = "/etc/telemt/telemt.limit.json"
+
+[general.modes]
+classic = false
+secure = false
+tls = true
+
+[general.links]
+show = "*"
+# __PUBLIC_HOST_LINE__
+# __PUBLIC_PORT_LINE__
+
+[server]
+port = 443
+
+[server.api]
+enabled = true
+listen = "0.0.0.0:9091"
+whitelist = ["127.0.0.1/32", "::1/128", "172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16"]
+auth_header = "__API_TOKEN__"
+minimal_runtime_enabled = false
+minimal_runtime_cache_ttl_ms = 1000
+
+[[server.listeners]]
+ip = "0.0.0.0"
+
+[censorship]
+tls_domain = "__TLS_DOMAIN__"
+mask = true
+tls_emulation = true
+tls_front_dir = "/etc/telemt/tlsfront"
+
+[access.users]
+default = "__DEFAULT_USER_SECRET__"

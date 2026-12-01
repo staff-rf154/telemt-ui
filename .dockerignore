@@ -1,0 +1,16 @@
+.git
+.gitignore
+node_modules
+frontend/node_modules
+frontend/dist
+internal/web/dist
+data
+deploy/data
+deploy/.env
+deploy/telemt/telemt.toml
+deploy/telemt/secret
+deploy/telemt/proxy-secret
+deploy/telemt/tlsfront
+deploy/telemt/cache
+docs/dev
+*.md
