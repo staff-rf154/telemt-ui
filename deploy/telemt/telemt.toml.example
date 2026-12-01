@@ -1,39 +1,450 @@
+# ============================================================================
+# telemt_params_reference.toml — Краткий справочник параметров Telemt
+# На основе официальной документации и примера конфигурации
+# ============================================================================
+
+# ============================================================================
+# Корневые параметры
+# ============================================================================
+# upstreams = []          # Список внешних upstream-прокси (SOCKS/Shadowsocks/direct)
+# show_link = []          # Какие ссылки отображать при старте ("*" = все)
+
+# ============================================================================
+# [general] — Общие настройки
+# ============================================================================
 [general]
-use_middle_proxy = true
-log_level = "normal"
-data_path = "/etc/telemt"
-proxy_secret_path = "/etc/telemt/secret"
-quota_state_path = "/etc/telemt/telemt.limit.json"
+# --- Основные ---
+config_strict = false                    # Строгий режим: отклоняет некоторые несовместимые ключи
+log_level = "normal"                     # Уровень логов: debug | verbose | normal | silent
+use_middle_proxy = true                  # Использовать Middle Proxy (рекомендуется true)
+fast_mode = true                         # Оптимизация быстрого пути обработки трафика
+data_path = "/etc/telemt"                # Рабочая директория для данных
+max_client_frame = 16777216              # Максимальный размер кадра от клиента (байты)
+hardswap = true                          # Включить hardswap (переключение writer'ов)
+desync_all_full = false                  # (нет публичного описания)
+auto_degradation_enabled = true          # (нет публичного описания)
+degradation_min_unavailable_dc_groups = 2 # (нет публичного описания)
+disable_colors = false                   # Отключить цветной вывод в логах
 
-[general.modes]
-classic = false
-secure = false
-tls = true
+# --- beobachten (наблюдение) ---
+beobachten = true                        # (нет публичного описания)
+beobachten_file = "beobachten.txt"       # (нет публичного описания)
+beobachten_flush_secs = 15               # (нет публичного описания)
+beobachten_minutes = 10                  # (нет публичного описания)
 
+# --- Буферы и ретрансляция ---
+crypto_pending_buffer = 262144           # Буфер ожидающих шифротекстов на клиента
+direct_relay_buffer_budget_max_bytes = 0 # (нет публичного описания, 0 = без ограничений)
+direct_relay_copy_buf_c2s_bytes = 65536  # Буфер копирования client→server
+direct_relay_copy_buf_s2c_bytes = 262144 # Буфер копирования server→client
+fast_mode_min_tls_record = 0             # Минимальный TLS-рекорд для fast_mode
+
+# --- me2dc (Middle End to DC) ---
+me2dc_fallback = true                    # Fallback при недоступности ME
+me2dc_fast = true                        # Быстрый режим ME→DC
+
+# --- Адаптивный floor (управление количеством writer'ов) ---
+me_adaptive_floor_cpu_cores_override = 0         # Ручное указание числа CPU (0 = авто)
+me_adaptive_floor_idle_secs = 90                 # Время простоя до снижения floor
+me_adaptive_floor_max_active_writers_global = 256 # Глобальный лимит активных writer'ов
+me_adaptive_floor_max_active_writers_per_core = 64 # Лимит активных writer'ов на ядро
+me_adaptive_floor_max_extra_writers_multi_per_core = 2 # Доп. writer'ы на ядро (multi-endpoint)
+me_adaptive_floor_max_extra_writers_single_per_core = 1 # Доп. writer'ы на ядро (single-endpoint)
+me_adaptive_floor_max_warm_writers_global = 256   # Глобальный лимит warm writer'ов
+me_adaptive_floor_max_warm_writers_per_core = 64  # Лимит warm writer'ов на ядро
+me_adaptive_floor_min_writers_multi_endpoint = 1  # Минимум writer'ов (multi-endpoint)
+me_adaptive_floor_min_writers_single_endpoint = 1 # Минимум writer'ов (single-endpoint)
+me_adaptive_floor_recover_grace_secs = 180        # Период удержания floor после активности
+me_adaptive_floor_writers_per_core_total = 48     # Общий бюджет writer'ов на ядро
+
+# --- Admission / Bind ---
+me_admission_poll_ms = 1000              # Интервал опроса admission (мс)
+me_bind_stale_mode = "never"             # Политика привязки к stale writer'ам: never | ttl | always
+me_bind_stale_ttl_secs = 90              # TTL для stale bind (при режиме ttl)
+
+# --- Каналы C2ME ---
+me_c2me_channel_capacity = 1024          # Ёмкость очереди команд client→ME
+me_c2me_send_timeout_ms = 4000           # Таймаут при переполнении очереди (мс)
+
+# --- Config Apply ---
+me_config_apply_cooldown_secs = 300      # Кулдаун перед применением конфигурации
+me_config_stable_snapshots = 2           # Количество стабильных снимков для применения
+
+# --- D2C Flush ---
+me_d2c_ack_flush_immediate = true        # Немедленный flush ACK
+me_d2c_flush_batch_max_bytes = 131072    # Максимум байт в батче ME→client
+me_d2c_flush_batch_max_delay_us = 500    # Максимальная задержка батча (мкс)
+me_d2c_flush_batch_max_frames = 32       # Максимум кадров в батче
+me_d2c_frame_buf_shrink_threshold_bytes = 262144 # Порог сжатия буфера кадров
+
+# --- Writer / Floor ---
+me_deterministic_writer_sort = true      # Детерминированная сортировка writer'ов
+me_floor_mode = "adaptive"               # Режим floor: static | adaptive
+me_hardswap_warmup_delay_max_ms = 2000   # (нет публичного описания)
+me_hardswap_warmup_delay_min_ms = 1000   # (нет публичного описания)
+me_hardswap_warmup_extra_passes = 3      # Доп. проходы warmup после hardswap
+me_hardswap_warmup_pass_backoff_base_ms = 500 # Базовая задержка между проходами
+
+# --- Health / Init ---
+me_health_interval_ms_healthy = 3000     # Интервал health-check (healthy, мс)
+me_health_interval_ms_unhealthy = 1000   # Интервал health-check (unhealthy, мс)
+me_init_retry_attempts = 0               # Попытки инициализации (0 = без повторов)
+me_instadrain = false                    # (нет публичного описания)
+
+# --- Keepalive ---
+me_keepalive_enabled = true              # Включить keepalive ME
+me_keepalive_interval_secs = 8           # Интервал keepalive (сек)
+me_keepalive_jitter_secs = 2             # Джиттер keepalive (сек)
+me_keepalive_payload_random = true       # Случайный payload keepalive
+
+# --- Pool Drain ---
+me_pool_drain_soft_evict_budget_per_core = 16   # Бюджет soft-evict на ядро
+me_pool_drain_soft_evict_cooldown_ms = 1000     # Кулдаун soft-evict (мс)
+me_pool_drain_soft_evict_enabled = true         # Включить soft-evict
+me_pool_drain_soft_evict_grace_secs = 10        # Grace-период после drain TTL
+me_pool_drain_soft_evict_per_writer = 2         # Максимум stale-маршрутов на writer
+me_pool_drain_threshold = 32                    # Порог drain пула
+me_pool_drain_ttl_secs = 90                     # TTL drain (сек)
+me_pool_min_fresh_ratio = 0.8                   # Минимальная доля свежих writer'ов
+me_quota_soft_overshoot_bytes = 65536           # Мягкое превышение квоты (байты)
+me_reader_route_data_wait_ms = 2                # Ожидание данных при маршрутизации (мс)
+
+# --- Reconnect ---
+me_reconnect_backoff_base_ms = 500       # Базовая задержка переподключения
+me_reconnect_backoff_cap_ms = 30000      # Максимальная задержка переподключения
+me_reconnect_fast_retry_count = 16       # Количество быстрых повторов
+me_reconnect_max_concurrent_per_dc = 8   # Максимум параллельных переподключений на DC
+
+# --- Reinit ---
+me_reinit_coalesce_window_ms = 200       # Окно объединения переинициализаций (мс)
+me_reinit_drain_timeout_secs = 90        # Таймаут drain при переинициализации
+me_reinit_every_secs = 900               # Интервал переинициализации (сек)
+me_reinit_max_concurrency = 2            # Максимум параллельных переинициализаций
+me_reinit_singleflight = true            # Объединять одинаковые запросы
+me_reinit_trigger_channel = 64           # Ёмкость канала триггеров
+
+# --- Route / Backpressure ---
+me_route_backpressure_base_timeout_ms = 25    # Базовый таймаут backpressure
+me_route_backpressure_enabled = false         # Включить backpressure
+me_route_backpressure_high_timeout_ms = 120   # Таймаут при высоком давлении
+me_route_backpressure_high_watermark_pct = 80 # Порог высокого давления (%)
+me_route_blocking_send_timeout_ms = 250       # Таймаут блокирующей отправки
+me_route_channel_capacity = 768               # Ёмкость канала маршрутизации
+me_route_fairshare_enabled = false            # Включить fair-share
+me_route_hybrid_max_wait_ms = 3000            # Максимальное ожидание в hybrid режиме
+me_route_inline_recovery_attempts = 3         # Попытки inline-восстановления
+me_route_inline_recovery_wait_ms = 3000       # Ожидание inline-восстановления
+me_route_no_writer_mode = "hybrid_async_persistent" # Режим при отсутствии writer'а
+me_route_no_writer_wait_ms = 250              # Ожидание при отсутствии writer'а
+
+# --- Secret / Snapshot ---
+me_secret_atomic_snapshot = true         # Атомарность снимков secret и selector
+
+# --- Single Endpoint Outage ---
+me_single_endpoint_outage_backoff_max_ms = 3000 # (нет публичного описания)
+me_single_endpoint_outage_backoff_min_ms = 250  # (нет публичного описания)
+me_single_endpoint_outage_disable_quarantine = true # (нет публичного описания)
+me_single_endpoint_outage_mode_enabled = true   # (нет публичного описания)
+me_single_endpoint_shadow_rotate_every_secs = 900 # Интервал ротации shadow-writer'ов
+me_single_endpoint_shadow_writers = 2           # Количество shadow-writer'ов
+
+# --- Snapshot / SOCKS ---
+me_snapshot_min_proxy_for_lines = 1      # Минимум proxy_for строк для принятия снимка
+me_snapshot_reject_empty_map = true      # Отклонять пустые снимки
+me_snapshot_require_http_2xx = true      # Требовать HTTP 2xx при применении снимка
+me_socks_kdf_policy = "strict"           # Политика KDF для SOCKS
+
+# --- Warmup ---
+me_warmup_stagger_enabled = true         # Включить stagger warmup
+me_warmup_step_delay_ms = 500            # Задержка между шагами warmup
+me_warmup_step_jitter_ms = 300           # Джиттер шагов warmup
+me_warn_rate_limit_ms = 5000             # Интервал ограничения предупреждений
+
+# --- Writer ---
+me_writer_byte_budget_bytes = 33570816   # Бюджет байтов writer'а
+me_writer_cmd_channel_capacity = 4096    # Ёмкость канала команд writer'а
+me_writer_pick_mode = "p2c"              # Режим выбора writer'а: sorted_rr | p2c
+me_writer_pick_sample_size = 3           # Размер выборки для p2c (2..=4)
+
+# --- Middle Proxy ---
+middle_proxy_nat_probe = true            # Включить NAT-зондирование через STUN
+middle_proxy_nat_stun_servers = []       # Дополнительные STUN-серверы для NAT probe
+middle_proxy_pool_size = 8               # Целевой размер пула активных writer'ов
+middle_proxy_warm_standby = 16           # Количество warm standby writer'ов
+
+# --- NTP ---
+ntp_check = true                         # Включить проверку NTP
+ntp_servers = ["pool.ntp.org"]           # Список NTP-серверов
+
+# --- Proxy Config / Secret Reload ---
+prefer_ipv6 = false                      # Предпочитать IPv6 (устаревший, используйте network.prefer)
+proxy_config_auto_reload_secs = 3600     # Интервал авто-перезагрузки конфигурации прокси
+proxy_config_v4_cache_path = "cache/proxy-config-v4.txt" # Путь к кэшу IPv4
+proxy_config_v6_cache_path = "cache/proxy-config-v6.txt" # Путь к кэшу IPv6
+proxy_secret_auto_reload_secs = 3600     # Интервал авто-перезагрузки secret
+proxy_secret_len_max = 256               # Максимальная длина proxy-secret
+proxy_secret_path = "/etc/telemt/secret" # Путь к файлу secret
+proxy_secret_rotate_runtime = true       # Ротация secret во время работы
+proxy_secret_stable_snapshots = 2        # Количество стабильных снимков secret
+
+# --- Прочее ---
+quota_state_path = "/etc/telemt/telemt.limit.json" # Путь к файлу состояния квот
+rpc_proxy_req_every = 0                  # Частота RPC-запросов (0 = отключено)
+rst_on_close = "off"                     # Отправлять RST при закрытии: off | on | auto
+stun_iface_mismatch_ignore = false       # Игнорировать несовпадение интерфейсов STUN
+stun_nat_probe_concurrency = 8           # Параллельных STUN-запросов
+tg_connect = 10                          # (нет публичного описания)
+unknown_dc_file_log_enabled = false      # Логировать неизвестные DC в файл
+unknown_dc_log_path = "unknown-dc.txt"   # Путь к логу неизвестных DC
+update_every = 300                       # Интервал обновления (сек)
+
+# --- Upstream Connect ---
+upstream_connect_budget_ms = 3000        # Бюджет времени подключения к upstream
+upstream_connect_failfast_hard_errors = false # Fail-fast при жёстких ошибках
+upstream_connect_retry_attempts = 2      # Попытки подключения к upstream
+upstream_connect_retry_backoff_ms = 100  # Задержка между попытками
+upstream_unhealthy_fail_threshold = 5    # Порог неудач до unhealthy
+
+# ============================================================================
+# [general.links] — Публичные ссылки
+# ============================================================================
 [general.links]
-show = "*"
-# __PUBLIC_HOST_LINE__
-# __PUBLIC_PORT_LINE__
+public_host = "tmp.staff-rf.ru"          # Публичный хост для tg:// ссылок
+public_port = 443                        # Публичный порт
+show = "*"                               # Какие ссылки показывать ("*" = все)
 
+# ============================================================================
+# [general.modes] — Режимы работы
+# ============================================================================
+[general.modes]
+classic = false                          # Классический MTProxy режим
+secure = false                           # dd-режим (obfuscated)
+tls = true                               # ee-режим (Fake-TLS)
+
+# ============================================================================
+# [general.telemetry] — Телеметрия
+# ============================================================================
+[general.telemetry]
+core_enabled = true                      # Телеметрия ядра
+me_level = "normal"                      # Уровень телеметрии ME
+user_enabled = true                      # Пользовательская телеметрия
+
+# ============================================================================
+# [logging] — Логирование
+# ============================================================================
+[logging]
+destination = "stderr"                   # Назначение: stderr | stdout | file
+rotation = "never"                       # Ротация: never | size | time
+max_size_bytes = 0                       # Максимальный размер файла (0 = без ограничений)
+max_files = 0                            # Максимум файлов (0 = без ограничений)
+max_age_secs = 0                         # Максимальный возраст (0 = без ограничений)
+
+# ============================================================================
+# [network] — Сетевые настройки
+# ============================================================================
+[network]
+ipv4 = true                              # Включить IPv4
+ipv6 = false                             # Включить IPv6
+prefer = 4                               # Предпочтение IP-версии
+multipath = false                        # Multipath TCP
+stun_use = true                          # Использовать STUN
+stun_servers = [                         # Список STUN-серверов
+    "stun.l.google.com:5349",
+    # ... и т.д.
+]
+stun_tcp_fallback = true                 # Fallback на TCP для STUN
+http_ip_detect_urls = [                  # URL для определения внешнего IP
+    "https://ifconfig.me/ip",
+    "https://api.ipify.org",
+]
+cache_public_ip_path = "cache/public_ip.txt" # Путь к кэшу публичного IP
+dns_overrides = []                       # Переопределения DNS
+
+# ============================================================================
+# [server] — Основной сервер
+# ============================================================================
 [server]
-port = 443
+port = 443                               # Основной порт прокси (TCP)
+# listen_addr_ipv4 = "0.0.0.0"          # Адрес привязки IPv4 (закомментировано)
+# listen_addr_ipv6 = "::"               # Адрес привязки IPv6 (закомментировано)
+proxy_protocol = false                   # Включить PROXY protocol
+proxy_protocol_header_timeout_ms = 500   # Таймаут чтения заголовка PROXY protocol
+proxy_protocol_trusted_cidrs = [         # Доверенные CIDR для PROXY protocol
+    "0.0.0.0/0",
+    "::/0",
+]
+metrics_whitelist = [                    # Белый список для метрик
+    "0.0.0.0/0",
+    "::1/128",
+]
+listeners = []                           # Дополнительные слушатели
+listen_backlog = 1024                    # Backlog для listen(2)
+max_connections = 10000                  # Максимум одновременных подключений
+accept_permit_timeout_ms = 250           # Таймаут accept permit
 
+# ============================================================================
+# [server.api] — HTTP API
+# ============================================================================
 [server.api]
-enabled = true
-listen = "0.0.0.0:9091"
-whitelist = ["127.0.0.1/32", "::1/128", "172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16"]
-auth_header = "__API_TOKEN__"
-minimal_runtime_enabled = false
-minimal_runtime_cache_ttl_ms = 1000
+enabled = true                           # Включить API
+listen = "0.0.0.0:9091"                  # Адрес привязки API
+whitelist = [                            # Белый список CIDR для API
+    "127.0.0.1/32", "::1/128",
+    "172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16",
+]
+gray_action = "drop"                     # Действие для "серых" запросов
+auth_header = "..."                      # Точное значение заголовка Authorization
+request_body_limit_bytes = 65536         # Лимит тела запроса
+minimal_runtime_enabled = false          # Endpoint минимального runtime
+minimal_runtime_cache_ttl_ms = 1000      # TTL кэша minimal runtime
+runtime_edge_enabled = false             # Endpoint'ы runtime edge
+runtime_edge_cache_ttl_ms = 1000         # TTL кэша runtime edge
+runtime_edge_top_n = 10                  # Top-N для runtime edge
+runtime_edge_events_capacity = 256       # Ёмкость событий runtime edge
+read_only = false                        # Режим только чтения
 
-[[server.listeners]]
-ip = "0.0.0.0"
+# ============================================================================
+# [server.conntrack_control] — Управление conntrack
+# ============================================================================
+[server.conntrack_control]
+inline_conntrack_control = true          # Встроенное управление conntrack
+mode = "tracked"                         # Режим: tracked | off
+backend = "auto"                         # Бэкенд: auto | nftables | iptables
+profile = "balanced"                     # Профиль: balanced | aggressive
+hybrid_listener_ips = []                 # IP для hybrid listener'ов
+pressure_high_watermark_pct = 85         # Верхний порог давления (%)
+pressure_low_watermark_pct = 70          # Нижний порог давления (%)
+delete_budget_per_sec = 4096             # Бюджет удалений в секунду
 
+# ============================================================================
+# [web] — HTTP/WebSocket транспорт (WEB proxy mode)
+# ============================================================================
+[web]
+enabled = false                          # Включить WEB-режим
+carrier = "https"                        # Тип carrier'а
+carriers = false                         # Множественные carrier'ы
+carrier_learning = true                  # Обучение carrier'ам
+carrier_negotiation_aggressiveness = "conservative" # Агрессивность согласования
+decoy_fasttrack_mode = "off"             # Режим fast-track для decoy
+http_connection_capacity_action = "drop" # Действие при переполнении
+vhosts = []                              # Виртуальные хосты
+
+# [web.limits] — Лимиты WEB-режима (все параметры — ограничения ресурсов)
+[web.limits]
+# (все параметры — числовые лимиты: max_*, pending_*, new_*, websocket_* и т.д.)
+
+# [web.debug] — Отладка WEB-режима
+[web.debug]
+enabled = false                          # Включить отладку
+capture_lifecycle = true                 # Захват жизненного цикла
+capture_headers = true                   # Захват заголовков
+capture_timings = true                   # Захват таймингов
+capture_frames = true                    # Захват кадров
+body_capture = "metadata"                # Захват тела: metadata | prefix | full
+body_prefix_bytes = 4096                 # Префикс тела для захвата
+decoy_body_prefix_bytes = 4096           # Префикс тела decoy
+default_window_secs = 180                # Окно по умолчанию (сек)
+max_window_secs = 3600                   # Максимальное окно (сек)
+
+# [web.timeouts] — Таймауты WEB-режима
+[web.timeouts]
+# (все параметры — таймауты в секундах/миллисекундах)
+
+# ============================================================================
+# [timeouts] — Общие таймауты
+# ============================================================================
+[timeouts]
+client_first_byte_idle_secs = 300        # Ожидание первого байта от клиента
+client_handshake = 60                    # Таймаут handshake клиента
+relay_idle_policy_v2_enabled = true      # Политика idle v2 для ретрансляции
+relay_client_idle_soft_secs = 120        # Мягкий idle-таймаут клиента
+relay_client_idle_hard_secs = 360        # Жёсткий idle-таймаут клиента
+relay_idle_grace_after_downstream_activity_secs = 30 # Grace после активности downstream
+client_keepalive = 15                    # Интервал keepalive клиента
+client_ack = 90                          # Таймаут ACK клиента
+me_one_retry = 12                        # Количество retry для ME
+me_one_timeout_ms = 1200                 # Таймаут ME (мс)
+
+# ============================================================================
+# [censorship] — Маскировка / TLS-эмуляция
+# ============================================================================
 [censorship]
-tls_domain = "__TLS_DOMAIN__"
-mask = true
-tls_emulation = true
-tls_front_dir = "/etc/telemt/tlsfront"
+tls_domain = "staff-rf.ru"               # Основной домен Fake-TLS (влияет на ee-ссылки!)
+tls_domains = []                         # Дополнительные домены
+unknown_sni_action = "drop"              # Действие при неизвестном SNI: drop | mask | accept | reject_handshake
+tls_fetch_scope = ""                     # Область fetch для TLS
+mask = true                              # Включить маскировку
+mask_dynamic = true                      # Динамическая маскировка
+mask_port = 443                          # Порт fallback backend
+fake_cert_len = 2048                     # Длина фейкового сертификата
+tls_emulation = true                     # Эмуляция TLS
+tls_front_dir = "/etc/telemt/tlsfront"   # Директория кэша TLS front
+server_hello_delay_min_ms = 8            # Мин. задержка ServerHello (мс)
+server_hello_delay_max_ms = 24           # Макс. задержка ServerHello (мс)
+tls_new_session_tickets = 0              # Количество session tickets
+serverhello_compact = false              # Компактный ServerHello
+tls_full_cert_ttl_secs = 90              # TTL полного сертификата
+alpn_enforce = true                      # Принудительный ALPN
+mask_proxy_protocol = 0                  # PROXY protocol для mask
+mask_shape_hardening = true              # Укрепление формы трафика
+mask_shape_hardening_aggressive_mode = false # Агрессивный режим
+mask_shape_bucket_floor_bytes = 512      # Нижняя граница bucket
+mask_shape_bucket_cap_bytes = 4096       # Верхняя граница bucket
+mask_shape_above_cap_blur = false        # Размытие выше cap
+mask_shape_above_cap_blur_max_bytes = 512 # Максимум размытия
+mask_relay_max_bytes = 5242880           # Максимум байт relay для mask
+mask_relay_timeout_ms = 60000            # Таймаут relay (мс)
+mask_relay_idle_timeout_ms = 5000        # Idle-таймаут relay (мс)
+mask_classifier_prefetch_timeout_ms = 5  # Таймаут prefetch классификатора
+mask_timing_normalization_enabled = false # Нормализация таймингов
+mask_timing_normalization_floor_ms = 0   # Нижняя граница нормализации
+mask_timing_normalization_ceiling_ms = 0 # Верхняя граница нормализации
 
+[censorship.tls_fetch]
+profiles = [                             # Профили TLS fetch
+    "modern_chrome_like",
+    "modern_firefox_like",
+    "compat_tls12",
+    "legacy_minimal",
+]
+strict_route = true                      # Строгая маршрутизация
+attempt_timeout_ms = 5000                # Таймаут попытки (мс)
+total_budget_ms = 15000                  # Общий бюджет (мс)
+grease_enabled = false                   # GREASE расширения
+deterministic = false                    # Детерминированный выбор
+profile_cache_ttl_secs = 600             # TTL кэша профилей
+
+[censorship.exclusive_mask]              # Зарезервировано (пусто)
+
+# ============================================================================
+# [access] — Контроль доступа
+# ============================================================================
+[access]
+user_max_tcp_conns_global_each = 0       # Максимум TCP-соединений на пользователя (0 = без лимита)
+user_max_unique_ips_global_each = 0      # Максимум уникальных IP на пользователя (0 = без лимита)
+user_max_unique_ips_mode = "active_window" # Режим подсчёта уникальных IP
+user_max_unique_ips_window_secs = 30     # Окно подсчёта (сек)
+replay_check_len = 65536                 # Длина проверки replay
+replay_window_secs = 120                 # Окно защиты от replay (сек)
+ignore_time_skew = false                 # Игнорировать расхождение времени
+
+# [access.users] — Пользователи (формат: "username" = "32_hex_chars_secret")
 [access.users]
-default = "__DEFAULT_USER_SECRET__"
+# default = "..."                         # Пользователь по умолчанию
+
+# Пустые таблицы — зарезервированы для расширенных настроек пользователей:
+[access.user_enabled]                     # Включение/отключение пользователей
+[access.user_ad_tags]                     # ad_tag для пользователей
+[access.user_max_tcp_conns]               # Лимит TCP на пользователя
+[access.user_expirations]                 # Срок действия пользователей
+[access.user_data_quota]                  # Квоты данных
+[access.user_rate_limits]                 # Rate limits
+[access.cidr_rate_limits]                 # Rate limits по CIDR
+[access.user_source_deny]                 # Запрет источников
+[access.user_max_unique_ips]              # Лимит уникальных IP
+
+# ============================================================================
+# Примечание: параметры, помеченные "(нет публичного описания)",
+# отсутствуют в официальной документации Telemt. Рекомендуется
+# использовать значения по умолчанию или проявлять осторожность.
+# ============================================================================
