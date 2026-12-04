@@ -39,3 +39,6 @@ coverage.*
 *.swp
 .idea/
 .vscode/
+
+# Local development notes
+/docs/dev/
