@@ -209,7 +209,7 @@ upstream_unhealthy_fail_threshold = 5    # Порог неудач до unhealth
 # [general.links] — Публичные ссылки
 # ============================================================================
 [general.links]
-public_host = "tmp.staff-rf.ru"          # Публичный хост для tg:// ссылок
+public_host = "exampte          # Публичный хост для tg:// ссылок
 public_port = 443                        # Публичный порт
 show = "*"                               # Какие ссылки показывать ("*" = все)
 
