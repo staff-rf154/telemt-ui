@@ -16,12 +16,12 @@ COPY . .
 COPY --from=frontend /src/internal/web/dist ./internal/web/dist
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X github.com/staff-rf154/telemt-ui/internal/version.Version=${VERSION}" \
-    -o /out/tgadmin ./cmd/tgadmin
+    -o /out/telemt-ui ./cmd/telemt-ui
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/tgadmin /tgadmin
+COPY --from=build /out/telemt-ui /telemt-ui
 USER nonroot:nonroot
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/tgadmin", "healthcheck"]
-ENTRYPOINT ["/tgadmin"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/telemt-ui", "healthcheck"]
+ENTRYPOINT ["/telemt-ui"]
 CMD ["serve"]

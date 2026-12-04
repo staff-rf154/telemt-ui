@@ -142,34 +142,6 @@ func (s *Store) UpsertIPGeo(ctx context.Context, ip string, g GeoInfo) error {
 	})
 }
 
-// CountryCount is a country aggregation row.
-type CountryCount struct {
-	CountryCode string
-	CountryName string
-	Count       int64
-}
-
-// ListIPCountries returns client counts by country.
-func (s *Store) ListIPCountries(ctx context.Context) ([]CountryCount, error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT COALESCE(country_code, ''), COALESCE(country_name, ''), COUNT(*)
-		 FROM ip_history WHERE country_code IS NOT NULL AND country_code <> ''
-		 GROUP BY country_code, country_name ORDER BY COUNT(*) DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []CountryCount
-	for rows.Next() {
-		var c CountryCount
-		if err := rows.Scan(&c.CountryCode, &c.CountryName, &c.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
 // AddTrafficDaily adds counters to the daily table.
 func (s *Store) AddTrafficDaily(ctx context.Context, day, clientID string, bytesIn, bytesOut, connections int64) error {
 	if day == "" || clientID == "" {
@@ -203,6 +175,36 @@ func (s *Store) AddTrafficTotals(ctx context.Context, clientID string, bytesIn, 
 			   bytes_out = bytes_out + excluded.bytes_out,
 			   updated_at = excluded.updated_at`,
 			clientID, bytesIn, bytesOut, now)
+		return err
+	})
+}
+
+// GetClientTrafficCounter returns the last total_octets seen for a client.
+func (s *Store) GetClientTrafficCounter(ctx context.Context, clientID string) (int64, error) {
+	var total int64
+	err := s.reader.QueryRowContext(ctx,
+		`SELECT total_octets FROM client_traffic_state WHERE client_id = ?`, clientID).
+		Scan(&total)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return total, err
+}
+
+// SetClientTrafficCounter stores the last total_octets seen for a client.
+func (s *Store) SetClientTrafficCounter(ctx context.Context, clientID string, total int64) error {
+	if clientID == "" {
+		return errors.New("store: empty client id")
+	}
+	now := time.Now().UTC().Unix()
+	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO client_traffic_state (client_id, total_octets, updated_at)
+			 VALUES (?, ?, ?)
+			 ON CONFLICT(client_id) DO UPDATE SET
+			   total_octets = excluded.total_octets,
+			   updated_at = excluded.updated_at`,
+			clientID, total, now)
 		return err
 	})
 }
@@ -326,7 +328,6 @@ func (s *Store) DeleteExpiredData(ctx context.Context, retention time.Duration) 
 			`DELETE FROM audit_events WHERE ts < ?`,
 			`DELETE FROM webhook_log WHERE ts < ?`,
 			`DELETE FROM telemt_config_history WHERE ts < ?`,
-			`DELETE FROM risk_events WHERE ts < ?`,
 			`DELETE FROM ui_login_attempts WHERE ts < ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, cutoff); err != nil {

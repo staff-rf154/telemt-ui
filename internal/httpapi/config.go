@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -74,6 +72,31 @@ func (s *Server) schemaMap(ctx context.Context) (map[string]store.SchemaParam, [
 	return m, rows
 }
 
+// expandedMapKeys returns map-typed params that are fully represented by
+// concrete child params. Rendering such a container would duplicate every
+// child as one JSON blob, so the flat config table hides it and shows the
+// children as separate "parameter | value" rows. Dynamic maps whose only
+// children are placeholders ({username}, {hostname}) stay editable as JSON.
+func expandedMapKeys(rows []store.SchemaParam) map[string]bool {
+	isDynamic := func(key string) bool {
+		return strings.ContainsAny(key, "{}") || strings.Contains(key, "[]")
+	}
+	hidden := make(map[string]bool)
+	for _, p := range rows {
+		if p.Type != "map" || isDynamic(p.Key) {
+			continue
+		}
+		prefix := p.Key + "."
+		for _, child := range rows {
+			if strings.HasPrefix(child.Key, prefix) && !isDynamic(child.Key) {
+				hidden[p.Key] = true
+				break
+			}
+		}
+	}
+	return hidden
+}
+
 func (s *Server) handleGetConfigSchema(w http.ResponseWriter, r *http.Request) {
 	_, rows := s.schemaMap(r.Context())
 	out := make([]configParamDTO, 0, len(rows))
@@ -89,20 +112,30 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "schema_empty", "Схема конфигурации не загружена")
 		return
 	}
-	fileVals, fileErr := s.readTOMLValues(schema)
-	apiVals, apiRev, apiErr := s.readAPIConfigValues(r.Context(), schema)
-	dbVals := s.readDBConfigValues(r.Context())
-	var warnings []string
-	if fileErr != nil {
-		warnings = append(warnings, "Не удалось прочитать TOML: "+fileErr.Error())
+	hidden := expandedMapKeys(rows)
+	if !s.telemtConfigured() {
+		writeErr(w, http.StatusServiceUnavailable, "telemt_unavailable", "Control API не настроен")
+		return
 	}
-	if apiErr != nil {
-		warnings = append(warnings, "Live-конфиг telemt недоступен: "+apiErr.Error())
+	apiVals, apiRev, err := s.readAPIConfigValues(r.Context(), schema)
+	if err != nil {
+		s.telemtError(w, err)
+		return
+	}
+	var warnings []string
+	if err := s.persistConfigSnapshot(r.Context(), userFrom(r.Context()).Username, apiVals, schema); err != nil {
+		warnings = append(warnings, "Не удалось сохранить копию конфигурации: "+err.Error())
 	}
 	groups := make([]configGroupDTO, 0)
 	groupIndex := make(map[string]int)
 	for _, p := range rows {
-		val, source := pickValue(p.Key, apiVals, fileVals, dbVals, p)
+		if hidden[p.Key] {
+			continue
+		}
+		val, source := apiVals[p.Key], "api"
+		if _, ok := apiVals[p.Key]; !ok {
+			val, source = decodeJSONValue(p.DefaultJSON), "default"
+		}
 		dto := s.paramDTO(p, val, source)
 		label := p.GroupRU
 		if label == "" {
@@ -116,12 +149,8 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		groups[idx].Params = append(groups[idx].Params, dto)
 	}
-	source := "file"
-	if apiErr == nil {
-		source = "api"
-	}
 	writeJSON(w, http.StatusOK, configResponse{
-		Revision: apiRev, Source: source, Groups: groups, Warnings: warnings,
+		Revision: apiRev, Source: "api", Groups: groups, Warnings: warnings,
 	})
 }
 
@@ -197,19 +226,6 @@ func redactValue(p store.SchemaParam, v any) any {
 	}
 }
 
-func pickValue(key string, apiVals, fileVals, dbVals map[string]any, p store.SchemaParam) (any, string) {
-	if v, ok := apiVals[key]; ok {
-		return v, "api"
-	}
-	if v, ok := fileVals[key]; ok {
-		return v, "file"
-	}
-	if v, ok := dbVals[key]; ok {
-		return v, "db"
-	}
-	return decodeJSONValue(p.DefaultJSON), "default"
-}
-
 func groupLabel(key string) string {
 	top := key
 	if i := strings.IndexByte(key, '.'); i >= 0 {
@@ -243,27 +259,6 @@ func groupLabel(key string) string {
 	default:
 		return "Прочее"
 	}
-}
-
-func (s *Server) readTOMLValues(schema map[string]store.SchemaParam) (map[string]any, error) {
-	path := ""
-	if s.cfg != nil {
-		path = s.cfg.TelemtConfigPath
-	}
-	if path == "" {
-		return nil, errors.New("путь к telemt.toml не задан")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var root map[string]any
-	if err := toml.Unmarshal(data, &root); err != nil {
-		return nil, err
-	}
-	out := make(map[string]any)
-	flattenValue("", root, schema, out)
-	return out, nil
 }
 
 func flattenValue(prefix string, v any, schema map[string]store.SchemaParam, out map[string]any) {
@@ -307,16 +302,85 @@ func (s *Server) readAPIConfigValues(ctx context.Context, schema map[string]stor
 	return out, snap.Revision, nil
 }
 
-func (s *Server) readDBConfigValues(ctx context.Context) map[string]any {
-	out := make(map[string]any)
-	rows, err := s.store.ListConfigValues(ctx, "telemt")
-	if err != nil {
-		return out
+// persistConfigSnapshot stores a copy of the live telemt config. Values that
+// contain secrets, tokens or passwords are excluded; telemt_config is never
+// used as a source of truth for reads.
+func (s *Server) persistConfigSnapshot(ctx context.Context, actor string, vals map[string]any, schema map[string]store.SchemaParam) error {
+	values := make([]store.ConfigValue, 0, len(vals))
+	for key, val := range vals {
+		p, ok := schema[key]
+		if !ok || isSensitiveConfigKey(p, key) {
+			continue
+		}
+		safe, keep := sanitizeConfigValue(key, val)
+		if !keep {
+			continue
+		}
+		raw, err := json.Marshal(safe)
+		if err != nil {
+			return err
+		}
+		values = append(values, store.ConfigValue{
+			Scope: "telemt", Key: key, ValueJSON: string(raw), Type: p.Type,
+			Source: "api", UpdatedBy: actor,
+		})
 	}
-	for _, row := range rows {
-		out[row.Key] = decodeJSONValue(row.ValueJSON)
+	return s.store.ReplaceConfigValues(ctx, "telemt", values)
+}
+
+func isSensitiveConfigKey(p store.SchemaParam, key string) bool {
+	lk := strings.ToLower(key)
+	if strings.EqualFold(p.Sensitivity, "credential") {
+		return true
 	}
-	return out
+	if key == "access.users" || strings.HasPrefix(key, "access.users.") {
+		return true
+	}
+	return strings.Contains(lk, "password") || strings.Contains(lk, "secret") ||
+		strings.Contains(lk, "token") || strings.HasSuffix(lk, ".auth_header")
+}
+
+func sanitizeConfigValue(key string, v any) (any, bool) {
+	if isSensitiveLeaf(key) {
+		return nil, false
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for childKey, child := range t {
+			fullKey := childKey
+			if key != "" {
+				fullKey = key + "." + childKey
+			}
+			safe, keep := sanitizeConfigValue(fullKey, child)
+			if !keep {
+				out[childKey] = "***"
+				continue
+			}
+			out[childKey] = safe
+		}
+		return out, true
+	case []any:
+		out := make([]any, 0, len(t))
+		for _, child := range t {
+			safe, keep := sanitizeConfigValue(key+"[]", child)
+			if !keep {
+				out = append(out, "***")
+				continue
+			}
+			out = append(out, safe)
+		}
+		return out, true
+	default:
+		return v, true
+	}
+}
+
+func isSensitiveLeaf(key string) bool {
+	lk := strings.ToLower(key)
+	return strings.Contains(lk, "password") || strings.Contains(lk, "secret") ||
+		strings.Contains(lk, "token") || strings.HasSuffix(lk, ".auth_header") ||
+		strings.HasSuffix(lk, ".users")
 }
 
 type configPatchBody struct {
@@ -337,6 +401,10 @@ type configApplyResult struct {
 }
 
 func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
+	if !s.telemtConfigured() {
+		writeErr(w, http.StatusServiceUnavailable, "telemt_unavailable", "Control API не настроен")
+		return
+	}
 	var body configPatchBody
 	if !decodeJSON(w, r, &body) {
 		return
@@ -524,6 +592,12 @@ func toFloat(v any) (float64, bool) {
 }
 
 func (s *Server) applyChanges(ctx context.Context, actor string, changes map[string]any, params map[string]store.SchemaParam, restart, restartNeeded, dangerousConfirmed bool, revision string) (configApplyResult, error) {
+	if !s.telemtConfigured() {
+		return configApplyResult{}, &validationError{
+			status: http.StatusServiceUnavailable, code: "telemt_unavailable",
+			message: "Control API не настроен",
+		}
+	}
 	for key, p := range params {
 		if p.Dangerous && !dangerousConfirmed {
 			return configApplyResult{}, &validationError{
@@ -539,47 +613,40 @@ func (s *Server) applyChanges(ctx context.Context, actor string, changes map[str
 		return configApplyResult{}, err
 	}
 	result := configApplyResult{HistoryID: historyID, ChangedPaths: sortedKeys(changes), RestartRequired: restartNeeded}
-	if s.telemtConfigured() {
-		patch := map[string]any{}
-		for k, v := range changes {
-			setNested(patch, k, v)
-		}
-		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := s.telemt.ValidateConfig(cctx, patch)
-		cancel()
-		if err != nil {
-			_ = s.store.MarkConfigHistoryApplied(ctx, historyID, false)
-			return configApplyResult{}, err
-		}
-		cctx, cancel = context.WithTimeout(ctx, 30*time.Second)
-		pr, err := s.telemt.PatchConfig(cctx, patch, true, revision)
-		cancel()
-		if err != nil {
-			_ = s.store.MarkConfigHistoryApplied(ctx, historyID, false)
-			return configApplyResult{}, err
-		}
-		result.Revision = pr.Revision
-		if len(pr.ChangedPaths) > 0 {
-			result.ChangedPaths = pr.ChangedPaths
-		}
-		if pr.ProcessRestartRequired {
-			result.RestartRequired = true
-		}
-		if pr.ReloadID != 0 {
-			wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
-			if _, err := s.telemt.WaitReload(wctx, pr.ReloadID, 30*time.Second); err != nil {
-				result.Warnings = append(result.Warnings, "Reload не завершился: "+err.Error())
-			}
-			wcancel()
-		}
-	} else {
-		if err := s.writeTOMLPatch(changes); err != nil {
-			_ = s.store.MarkConfigHistoryApplied(ctx, historyID, false)
-			return configApplyResult{}, err
-		}
+	patch := map[string]any{}
+	for k, v := range changes {
+		setNested(patch, k, v)
 	}
-	if err := s.saveConfigValues(ctx, actor, changes, params); err != nil {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = s.telemt.ValidateConfig(cctx, patch)
+	cancel()
+	if err != nil {
+		_ = s.store.MarkConfigHistoryApplied(ctx, historyID, false)
 		return configApplyResult{}, err
+	}
+	cctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+	pr, err := s.telemt.PatchConfig(cctx, patch, true, revision)
+	cancel()
+	if err != nil {
+		_ = s.store.MarkConfigHistoryApplied(ctx, historyID, false)
+		return configApplyResult{}, err
+	}
+	result.Revision = pr.Revision
+	if len(pr.ChangedPaths) > 0 {
+		result.ChangedPaths = pr.ChangedPaths
+	}
+	if pr.ProcessRestartRequired {
+		result.RestartRequired = true
+	}
+	if pr.ReloadID != 0 {
+		wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
+		if _, err := s.telemt.WaitReload(wctx, pr.ReloadID, 30*time.Second); err != nil {
+			result.Warnings = append(result.Warnings, "Reload не завершился: "+err.Error())
+		}
+		wcancel()
+	}
+	if err := s.saveConfigCopy(ctx, actor); err != nil {
+		result.Warnings = append(result.Warnings, "Не удалось сохранить копию конфигурации: "+err.Error())
 	}
 	_ = s.store.MarkConfigHistoryApplied(ctx, historyID, true)
 	result.Applied = true
@@ -605,65 +672,17 @@ func (s *Server) applyChanges(ctx context.Context, actor string, changes map[str
 	return result, nil
 }
 
-func (s *Server) saveConfigValues(ctx context.Context, actor string, changes map[string]any, params map[string]store.SchemaParam) error {
-	values := make([]store.ConfigValue, 0, len(changes))
-	for key, val := range changes {
-		raw, err := json.Marshal(val)
-		if err != nil {
-			return err
-		}
-		values = append(values, store.ConfigValue{
-			Scope: "telemt", Key: key, ValueJSON: string(raw), Type: params[key].Type,
-			Source: "ui", UpdatedBy: actor,
-		})
-	}
-	return s.store.UpsertConfigValues(ctx, "telemt", values)
-}
-
-func (s *Server) writeTOMLPatch(changes map[string]any) error {
-	path := ""
-	if s.cfg != nil {
-		path = s.cfg.TelemtConfigPath
-	}
-	if path == "" {
-		return errors.New("путь к telemt.toml не задан")
-	}
-	root := map[string]any{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := toml.Unmarshal(data, &root); err != nil {
-			return fmt.Errorf("не удалось разобрать telemt.toml: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	for k, v := range changes {
-		setNested(root, k, v)
-	}
-	out, err := toml.Marshal(root)
+func (s *Server) saveConfigCopy(ctx context.Context, actor string) error {
+	schema, _ := s.schemaMap(ctx)
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	snap, err := s.telemt.GetConfig(cctx)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".telemt-*.toml")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
-	if _, err := tmp.Write(out); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(name, 0o640); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	vals := make(map[string]any)
+	flattenValue("", snap.Data, schema, vals)
+	return s.persistConfigSnapshot(ctx, actor, vals, schema)
 }
 
 func setNested(root map[string]any, key string, value any) {
@@ -759,27 +778,18 @@ func (s *Server) handleConfigRollback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConfigExport(w http.ResponseWriter, r *http.Request) {
-	path := ""
-	if s.cfg != nil {
-		path = s.cfg.TelemtConfigPath
+	if !s.telemtConfigured() {
+		writeErr(w, http.StatusServiceUnavailable, "telemt_unavailable", "Control API не настроен")
+		return
 	}
-	if path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("Content-Disposition", `attachment; filename="telemt.toml"`)
-			_, _ = w.Write(data)
-			return
-		}
+	cctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	snap, err := s.telemt.GetConfig(cctx)
+	if err != nil {
+		s.telemtError(w, err)
+		return
 	}
-	schema, _ := s.schemaMap(r.Context())
-	dbVals := s.readDBConfigValues(r.Context())
-	root := map[string]any{}
-	for key, val := range dbVals {
-		if p, ok := schema[key]; ok && !strings.ContainsAny(key, "{}") && p.Type != "map" && p.Type != "array" {
-			setNested(root, key, val)
-		}
-	}
-	data, err := toml.Marshal(root)
+	data, err := toml.Marshal(snap.Data)
 	if err != nil {
 		s.storeError(w, err, "Не удалось собрать TOML")
 		return

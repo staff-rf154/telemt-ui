@@ -30,24 +30,25 @@ type clientLimitsDTO struct {
 }
 
 type clientDTO struct {
-	ID          string          `json:"id"`
-	Username    string          `json:"username"`
-	Enabled     bool            `json:"enabled"`
-	ADTag       string          `json:"ad_tag,omitempty"`
-	ExpiresAt   *time.Time      `json:"expires_at,omitempty"`
-	Note        string          `json:"note,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
-	SecretSet   bool            `json:"secret_set"`
-	Limits      clientLimitsDTO `json:"limits"`
-	Trusted     []string        `json:"trusted,omitempty"`
-	Quota       quotaDTO        `json:"quota"`
-	LastSeenAt  *time.Time      `json:"last_seen_at,omitempty"`
-	LastIP      string          `json:"last_ip,omitempty"`
-	CountryCode string          `json:"country_code,omitempty"`
-	CountryName string          `json:"country_name,omitempty"`
-	Operator    string          `json:"operator,omitempty"`
-	UniqueIPs   int             `json:"unique_ips"`
+	ID           string          `json:"id"`
+	Username     string          `json:"username"`
+	Enabled      bool            `json:"enabled"`
+	ADTag        string          `json:"ad_tag,omitempty"`
+	ExpiresAt    *time.Time      `json:"expires_at,omitempty"`
+	Note         string          `json:"note,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+	SecretSet    bool            `json:"secret_set"`
+	Limits       clientLimitsDTO `json:"limits"`
+	Trusted      []string        `json:"trusted,omitempty"`
+	Quota        quotaDTO        `json:"quota"`
+	LastSeenAt   *time.Time      `json:"last_seen_at,omitempty"`
+	LastIP       string          `json:"last_ip,omitempty"`
+	CountryCode  string          `json:"country_code,omitempty"`
+	CountryName  string          `json:"country_name,omitempty"`
+	Operator     string          `json:"operator,omitempty"`
+	UniqueIPs    int             `json:"unique_ips"`
+	TrafficToday int64           `json:"traffic_today"`
 }
 
 type quotaDTO struct {
@@ -70,7 +71,8 @@ func (s *Server) clientDTO(r *http.Request, c store.Client) clientDTO {
 		Quota:       quotaDTO{PeriodStart: c.Quota.PeriodStart, UsedBytes: c.Quota.UsedBytes},
 		LastSeenAt:  c.LastSeenAt,
 		CountryCode: c.CountryCode, CountryName: c.CountryName, Operator: c.Operator,
-		UniqueIPs: c.UniqueIPs,
+		UniqueIPs:    c.UniqueIPs,
+		TrafficToday: c.TrafficToday,
 	}
 	if !hide {
 		out.LastIP = c.LastIP
@@ -108,8 +110,15 @@ func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request) {
 	for _, c := range clients {
 		out = append(out, s.clientDTO(r, c))
 	}
+	allTotal, enabledTotal, _ := s.store.CountClients(r.Context())
+	totals, _ := s.store.ListTrafficTotals(r.Context())
+	var trafficTotal int64
+	for _, t := range totals {
+		trafficTotal += t.BytesIn + t.BytesOut
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"clients": out, "total": total, "page": page, "page_size": size,
+		"clients_total": allTotal, "clients_enabled": enabledTotal, "traffic_total": trafficTotal,
 	})
 }
 

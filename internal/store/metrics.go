@@ -21,24 +21,24 @@ type Metrics struct {
 func newMetrics() *Metrics {
 	m := &Metrics{
 		QueueLen: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "tgadmin_db_write_queue_len",
+			Name: "telemt_ui_db_write_queue_len",
 			Help: "Current number of pending database writes.",
 		}),
 		WriteWait: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name:    "tgadmin_db_write_wait_seconds",
+			Name:    "telemt_ui_db_write_wait_seconds",
 			Help:    "Time a write spent waiting in the queue before execution.",
 			Buckets: []float64{0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5},
 		}),
 		WriteErrors: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "tgadmin_db_write_errors_total",
+			Name: "telemt_ui_db_write_errors_total",
 			Help: "Total number of failed database writes.",
 		}),
 		Busy: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "tgadmin_db_busy_total",
+			Name: "telemt_ui_db_busy_total",
 			Help: "Total number of SQLITE_BUSY/locked database errors.",
 		}),
 		Dropped: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "tgadmin_db_dropped_total",
+			Name: "telemt_ui_db_dropped_total",
 			Help: "Total number of dropped writes by priority.",
 		}, []string{"priority"}),
 	}

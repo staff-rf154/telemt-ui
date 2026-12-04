@@ -1,10 +1,10 @@
 # Хранилище (SQLite)
 
 Единственное хранилище состояния — SQLite. Всё, что переживает перезапуск
-контейнера `web`, лежит в файле БД (`TGADMIN_DB_PATH`, по умолчанию
-`/var/lib/tgadmin/tgadmin.db`). Вне БД находятся только:
+контейнера `telemt-ui`, лежит в файле БД (`TELEMT_UI_DB_PATH`, по умолчанию
+`/var/lib/telemt-ui/telemt-ui.db`). Вне БД находятся только:
 
-- ключи шифрования (`TGADMIN_SECRET_KEY`, `TGADMIN_TOTP_KEY`) — env;
+- ключи шифрования (`TELEMT_UI_SECRET_KEY`, `TELEMT_UI_TOTP_KEY`) — env;
 - mmdb-справочники GeoIP — файлы (кэш разрешений — в БД);
 - статика фронтенда — embed в бинарь;
 - логи — stdout/stderr.
@@ -38,30 +38,32 @@
 
 | Метрика | Тип | Смысл |
 | --- | --- | --- |
-| `tgadmin_db_write_queue_len` | gauge | записей в очереди |
-| `tgadmin_db_write_wait_seconds` | histogram | ожидание записи в очереди |
-| `tgadmin_db_write_errors_total` | counter | ошибки записи |
-| `tgadmin_db_busy_total` | counter | `SQLITE_BUSY`/locked |
-| `tgadmin_db_dropped_total{priority}` | counter | дропнутые записи |
+| `telemt_ui_db_write_queue_len` | gauge | записей в очереди |
+| `telemt_ui_db_write_wait_seconds` | histogram | ожидание записи в очереди |
+| `telemt_ui_db_write_errors_total` | counter | ошибки записи |
+| `telemt_ui_db_busy_total` | counter | `SQLITE_BUSY`/locked |
+| `telemt_ui_db_dropped_total{priority}` | counter | дропнутые записи |
 
 ## Схема
 
 Начальная миграция — `internal/store/migrations/0001_init.sql`:
 
-- UI: `ui_users`, `ui_sessions`, `ui_totp`, `ui_webauthn`;
+- UI: `ui_users`, `ui_sessions`, `ui_totp`;
 - настройки: `settings`, `settings_telemt`, `settings_links`, `settings_privacy`;
-- секреты: `secrets` (AES-GCM, шифрование на уровне приложения);
 - клиенты telemt: `clients`, `client_limits`, `client_trusted`,
   `client_quota_state`;
-- история IP и гео: `ip_history`, `ip_geo`, `ip_countries`;
+- история IP и гео: `ip_history`, `ip_geo`;
 - трафик: `traffic_daily`, `traffic_totals`;
 - аудит: `audit_events`;
-- риск: `risk_thresholds`, `risk_events`;
 - вебхуки: `webhook_queue`, `webhook_log`;
 - бэкапы: `backup_schedule`, `backup_status`;
 - квоты: `quota_reset_schedule`, `quota_reset_log`;
 - конфиг telemt: `telemt_config`, `telemt_config_history`, `config_schema`;
 - версия схемы: `schema_version`.
+
+Миграция `0004_drop_unused.sql` удаляет `ip_countries`, `ui_webauthn`,
+`secrets`, `risk_events`, `risk_thresholds`. `telemt_config` остаётся
+санитизированной копией конфигурации из Control API.
 
 ## Миграции
 
@@ -80,7 +82,7 @@
   `backup_status`.
 - Восстановление: остановить `web`, заменить файл БД, запустить `web`.
 - Retention: очистка `ip_history`, `audit_events`, `webhook_log`,
-  `telemt_config_history` по `TGADMIN_RETENTION` (по умолчанию 720h).
+  `telemt_config_history` по `TELEMT_UI_RETENTION` (по умолчанию 720h).
 
 ## Тесты
 

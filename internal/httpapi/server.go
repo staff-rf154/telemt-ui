@@ -80,8 +80,8 @@ func New(opts Options) *Server {
 	if s.log == nil {
 		s.log = log.Default()
 	}
-	s.allowed = parsePrefixes(s.cfg.AllowedCIDRs, s.log, "TGADMIN_ALLOWED_CIDRS")
-	s.trusted = parsePrefixes(s.cfg.TrustedProxies, s.log, "TGADMIN_TRUSTED_PROXIES")
+	s.allowed = parsePrefixes(s.cfg.AllowedCIDRs, s.log, "TELEMT_UI_ALLOWED_CIDRS")
+	s.trusted = parsePrefixes(s.cfg.TrustedProxies, s.log, "TELEMT_UI_TRUSTED_PROXIES")
 	return s
 }
 
@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.Handle("POST /api/auth/logout", s.requireAuth(s.handleLogout))
 	mux.Handle("GET /api/auth/me", s.requireAuth(s.handleMe))
+	mux.Handle("GET /api/auth/sessions", s.requireAuth(s.handleMySessions))
 	mux.Handle("POST /api/auth/password", s.requireAuth(s.handleChangePassword))
 
 	mux.Handle("GET /api/auth/totp", s.requireAuth(s.handleTOTPStatus))
@@ -127,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/users/{id}", s.requireAdmin(s.handleUpdateUser))
 	mux.Handle("DELETE /api/users/{id}", s.requireAdmin(s.handleDeleteUser))
 	mux.Handle("POST /api/users/{id}/password", s.requireAdmin(s.handleResetUserPassword))
+	mux.Handle("GET /api/users/{id}/sessions", s.requireAdmin(s.handleUserSessions))
 
 	mux.Handle("GET /api/settings/telemt", s.requireAuth(s.handleGetTelemtSettings))
 	mux.Handle("PUT /api/settings/telemt", s.requireAdmin(s.handleSetTelemtSettings))
@@ -164,18 +166,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/clients/{id}/traffic", s.requireAuth(s.handleClientTraffic))
 	mux.Handle("GET /api/clients/{id}/audit", s.requireAuth(s.handleClientAudit))
 
-	mux.Handle("GET /api/telemetry/summary", s.requireAuth(s.handleTelemetrySummary))
-	mux.Handle("GET /api/telemetry/countries", s.requireAuth(s.handleTelemetryCountries))
-	mux.Handle("GET /api/telemetry/timeseries", s.requireAuth(s.handleTelemetryTimeseries))
-	mux.Handle("GET /api/telemetry/map", s.requireAuth(s.handleTelemetryMap))
-	mux.Handle("GET /api/telemetry/collector", s.requireAuth(s.handleCollectorStatus))
-
 	mux.Handle("GET /api/audit", s.requireAdmin(s.handleAudit))
 	mux.Handle("GET /api/audit/export.csv", s.requireAdmin(s.handleAuditExport))
-
-	mux.Handle("GET /api/risk/events", s.requireAuth(s.handleRiskEvents))
-	mux.Handle("GET /api/risk/thresholds", s.requireAuth(s.handleRiskThresholds))
-	mux.Handle("PUT /api/risk/thresholds", s.requireAdmin(s.handleSetRiskThresholds))
 
 	mux.Handle("GET /api/webhooks", s.requireAdmin(s.handleListWebhooks))
 	mux.Handle("POST /api/webhooks", s.requireAdmin(s.handleCreateWebhook))

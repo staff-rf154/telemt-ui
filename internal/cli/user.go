@@ -17,9 +17,9 @@ import (
 )
 
 const userUsage = `Использование:
-  tgadmin user add <username> [--role admin|viewer] [--password-stdin]
-  tgadmin user list
-  tgadmin user help
+  telemt-ui user add <username> [--role admin|viewer] [--password-stdin]
+  telemt-ui user list
+  telemt-ui user help
 `
 
 // UserMain dispatches the "user" subcommands.

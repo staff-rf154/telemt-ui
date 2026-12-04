@@ -5,7 +5,6 @@ import { api, ApiError } from '../../api/client';
 import type { LinkSettingsResponse, TelemtStatus, TelemtStatusResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Field } from '../../components/Field';
-import { SourceBadge } from '../../components/Badges';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { LoadingBlock, ErrorBlock } from '../../components/States';
 import { formatDateTime, formatDuration } from '../../lib/format';
@@ -251,17 +250,20 @@ function LinkSettingsCard() {
   return (
     <Card view="filled" padding="l" className="panel">
       <h2 className="panel__title">Публичный адрес ссылок</h2>
-      <p className="hint">Используется в ссылках подключения и QR-кодах. Если поле пустое, адрес определяется автоматически.</p>
+      <p className="hint">
+        Только для генерации ссылок подключения и QR-кодов. На адрес и порт, где работает telemt, не влияет — они задаются
+        в install.sh. Публичный адрес нужен, если сервер стоит за NAT и отличается от внутреннего.
+      </p>
       {linksQuery.isLoading && <LoadingBlock text="Загрузка адреса…" />}
       {linksQuery.isError && <ErrorBlock error={linksQuery.error} />}
       {links && (
         <>
           <div className="form">
             <div className="grid-2">
-              <Field label="Хост" error={fields.host} hint="Домен или IP без схемы">
+              <Field label="Публичный хост для ссылок" error={fields.host} hint="Домен или IP без схемы">
                 <TextInput value={host} onUpdate={setHost} disabled={!isAdmin} placeholder="vpn.example.com" />
               </Field>
-              <Field label="Порт" error={fields.port} hint="Обычно 443">
+              <Field label="Публичный порт для ссылок" error={fields.port} hint="Внешний порт, который увидят клиенты">
                 <TextInput value={port} onUpdate={setPort} type="number" disabled={!isAdmin} />
               </Field>
             </div>
@@ -275,20 +277,12 @@ function LinkSettingsCard() {
             {error && <Alert theme="danger" message={error} />}
           </div>
 
-          <div className="grid-2">
-            {(['ui', 'env', 'telemt', 'effective'] as const).map((key) => {
-              const item = links[key];
-              return (
-                <div className="source-card" key={key}>
-                  <div className="source-card__head">
-                    <SourceBadge source={key === 'effective' ? item.Source || 'auto' : item.Source || key} />
-                  </div>
-                  <div className="mono">{item.Host || '—'}</div>
-                  <div className="hint">порт {item.Port || '—'}</div>
-                </div>
-              );
-            })}
-          </div>
+          <p className="hint">
+            Сейчас в ссылках:{' '}
+            <span className="mono">
+              {links.effective.Host || '—'}:{links.effective.Port || '—'}
+            </span>
+          </p>
           {links.preview && (
             <div className="secret-box">
               <code>{links.preview}</code>

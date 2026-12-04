@@ -83,7 +83,7 @@ export function OnboardingPage() {
               Подключение к telemt
             </Text>
             <Text variant="body-1" color="secondary">
-              Укажите адрес Control API и токен. Токен шифруется ключом TGADMIN_SECRET_KEY.
+              Укажите адрес Control API и токен. Токен шифруется ключом TELEMT_UI_SECRET_KEY.
             </Text>
           </div>
           <Label theme={me?.telemt_configured ? 'success' : 'warning'} size="s">

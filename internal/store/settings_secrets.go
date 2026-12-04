@@ -37,43 +37,6 @@ func (s *Store) ListSettings(ctx context.Context) ([]Setting, error) {
 	return out, rows.Err()
 }
 
-// SetSecret upserts an encrypted secret.
-func (s *Store) SetSecret(ctx context.Context, scope, key string, valueEnc []byte, updatedBy string) error {
-	if scope == "" || key == "" {
-		return errors.New("store: empty secret scope/key")
-	}
-	now := time.Now().UTC().Unix()
-	return s.enqueue(ctx, prioHigh, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO secrets (id, scope, key, value_enc, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(scope, key) DO UPDATE SET
-			   value_enc = excluded.value_enc,
-			   updated_at = excluded.updated_at`,
-			scope+":"+key, scope, key, valueEnc, now, now)
-		return err
-	})
-}
-
-// GetSecret reads an encrypted secret.
-func (s *Store) GetSecret(ctx context.Context, scope, key string) ([]byte, error) {
-	var enc []byte
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT value_enc FROM secrets WHERE scope = ? AND key = ?`, scope, key).Scan(&enc)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return enc, err
-}
-
-// DeleteSecret removes a secret.
-func (s *Store) DeleteSecret(ctx context.Context, scope, key string) error {
-	return s.enqueue(ctx, prioHigh, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE scope = ? AND key = ?`, scope, key)
-		return err
-	})
-}
-
 // TelemtSettings is the persisted Control API connection.
 type TelemtSettings struct {
 	APIURL    string

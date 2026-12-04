@@ -24,7 +24,7 @@ type Session struct {
 // GetUserByID loads a UI user by primary key.
 func (s *Store) GetUserByID(ctx context.Context, id string) (User, error) {
 	row := s.reader.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role, disabled, created_at, updated_at, last_login_at
+		`SELECT id, username, password_hash, role, disabled, created_at, updated_at, last_login_at, last_ip
 		 FROM ui_users WHERE id = ?`, id)
 	return scanUser(row)
 }
@@ -36,8 +36,9 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 		created  int64
 		updated  int64
 		last     sql.NullInt64
+		lastIP   sql.NullString
 	)
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &updated, &last); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &updated, &last, &lastIP); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
@@ -50,6 +51,9 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 		t := time.Unix(last.Int64, 0).UTC()
 		u.LastLoginAt = &t
 	}
+	if lastIP.Valid {
+		u.LastIP = lastIP.String
+	}
 	return u, nil
 }
 
@@ -61,12 +65,13 @@ func (s *Store) CountAdmins(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// UpdateUserLastLogin records a successful login.
-func (s *Store) UpdateUserLastLogin(ctx context.Context, id string) error {
+// UpdateUserLastLogin records a successful login and its IP.
+func (s *Store) UpdateUserLastLogin(ctx context.Context, id, ip string) error {
 	now := time.Now().UTC().Unix()
 	return s.enqueue(ctx, prioHigh, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`UPDATE ui_users SET last_login_at = ?, updated_at = ? WHERE id = ?`, now, now, id)
+			`UPDATE ui_users SET last_login_at = ?, last_ip = NULLIF(?, ''), updated_at = ? WHERE id = ?`,
+			now, ip, now, id)
 		return err
 	})
 }
@@ -166,7 +171,7 @@ type SessionWithUser struct {
 func (s *Store) GetSessionByTokenHash(ctx context.Context, hash string) (SessionWithUser, error) {
 	row := s.reader.QueryRowContext(ctx,
 		`SELECT s.id, s.user_id, s.token_hash, s.csrf_token, s.created_at, s.expires_at, s.ip, s.user_agent, s.last_seen_at,
-		        u.id, u.username, u.password_hash, u.role, u.disabled, u.created_at, u.updated_at, u.last_login_at
+		        u.id, u.username, u.password_hash, u.role, u.disabled, u.created_at, u.updated_at, u.last_login_at, u.last_ip
 		 FROM ui_sessions s JOIN ui_users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?`, hash)
 	var (
@@ -181,10 +186,11 @@ func (s *Store) GetSessionByTokenHash(ctx context.Context, hash string) (Session
 		uLast    sql.NullInt64
 		ip       sql.NullString
 		ua       sql.NullString
+		uLastIP  sql.NullString
 	)
 	err := row.Scan(
 		&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRF, &created, &expires, &ip, &ua, &lastSeen,
-		&user.ID, &user.Username, &user.PasswordHash, &user.Role, &disabled, &uCreated, &uUpdated, &uLast,
+		&user.ID, &user.Username, &user.PasswordHash, &user.Role, &disabled, &uCreated, &uUpdated, &uLast, &uLastIP,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -211,7 +217,53 @@ func (s *Store) GetSessionByTokenHash(ctx context.Context, hash string) (Session
 		t := time.Unix(uLast.Int64, 0).UTC()
 		user.LastLoginAt = &t
 	}
+	if uLastIP.Valid {
+		user.LastIP = uLastIP.String
+	}
 	return SessionWithUser{Session: sess, User: user}, nil
+}
+
+// ListUserSessions returns active sessions of a user, newest activity first.
+func (s *Store) ListUserSessions(ctx context.Context, userID string) ([]Session, error) {
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT id, user_id, token_hash, csrf_token, created_at, expires_at, ip, user_agent, last_seen_at
+		 FROM ui_sessions WHERE user_id = ? AND expires_at > ?
+		 ORDER BY COALESCE(last_seen_at, created_at) DESC`, userID, time.Now().UTC().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var sessions []Session
+	for rows.Next() {
+		var (
+			sess     Session
+			created  int64
+			expires  int64
+			lastSeen sql.NullInt64
+			ip       sql.NullString
+			ua       sql.NullString
+			csrf     sql.NullString
+		)
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &csrf, &created, &expires, &ip, &ua, &lastSeen); err != nil {
+			return nil, err
+		}
+		sess.CSRF = csrf.String
+		sess.CreatedAt = time.Unix(created, 0).UTC()
+		sess.ExpiresAt = time.Unix(expires, 0).UTC()
+		if lastSeen.Valid {
+			t := time.Unix(lastSeen.Int64, 0).UTC()
+			sess.LastSeenAt = &t
+		}
+		if ip.Valid {
+			sess.IP = ip.String
+		}
+		if ua.Valid {
+			sess.UserAgent = ua.String
+		}
+		sessions = append(sessions, sess)
+	}
+	return sessions, rows.Err()
 }
 
 // TouchSession updates last_seen_at.

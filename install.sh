@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# telemt-ui installer: deploy telemt + tgadmin in exactly two containers.
+# telemt-ui installer: deploy telemt + telemt-ui in exactly two containers.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,9 +25,9 @@ usage() {
   -h, --help         показать эту справку
 
 Переменные для --non-interactive:
-  TGADMIN_BASE_URL, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_API_URL,
-  TGADMIN_ALLOWED_CIDRS, TGADMIN_TLS_MODE (none|selfsigned|custom),
-  TGADMIN_TLS_CERT_SRC, TGADMIN_TLS_KEY_SRC, TGADMIN_ADMIN_PASSWORD.
+  TELEMT_UI_BASE_URL, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_API_URL,
+  TELEMT_UI_ALLOWED_CIDRS, TELEMT_UI_TLS_MODE (none|selfsigned|custom),
+  TELEMT_UI_TLS_CERT_SRC, TELEMT_UI_TLS_KEY_SRC, TELEMT_UI_ADMIN_PASSWORD.
 EOF
 }
 
@@ -51,6 +51,12 @@ command -v openssl >/dev/null 2>&1 || die "не найден openssl"
 
 mkdir -p "$DEPLOY_DIR" "$TELEMT_DIR"
 
+# Migrate keys from the old TGADMIN_* prefix, keeping their values.
+if [ -f "$ENV_FILE" ] && grep -q '^TGADMIN_' "$ENV_FILE"; then
+  sed -i 's/^TGADMIN_/TELEMT_UI_/' "$ENV_FILE"
+  log "Ключи TGADMIN_* в $ENV_FILE переименованы в TELEMT_UI_*"
+fi
+
 if [ -f "$ENV_FILE" ]; then
   set -a
   # shellcheck disable=SC1090
@@ -58,7 +64,58 @@ if [ -f "$ENV_FILE" ]; then
   set +a
 fi
 
-current() { printf '%s' "${!1:-}"; }
+current() {
+  local key="$1" legacy value
+  value="${!key:-}"
+  if [ -z "$value" ]; then
+    case "$key" in
+      TELEMT_UI_*) legacy="TGADMIN_${key#TELEMT_UI_}" ;;
+      *) legacy="" ;;
+    esac
+    if [ -n "$legacy" ]; then
+      value="${!legacy:-}"
+    fi
+  fi
+  printf '%s' "$value"
+}
+
+sh_quote() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//\$/\\\$}"
+  s="${s//\`/\\\`}"
+  printf '"%s"' "$s"
+}
+
+set_env_value() {
+  local file="$1" key="$2" value="$3" tmp line found=0
+  [ -f "$file" ] || return 0
+  tmp="$(mktemp "${file}.XXXXXX")"
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "${line%%=*}" = "$key" ]; then
+      printf '%s=%s\n' "$key" "$(sh_quote "$value")"
+      found=1
+    else
+      printf '%s\n' "$line"
+    fi
+  done <"$file" >"$tmp"
+  if [ "$found" -eq 0 ]; then
+    printf '%s=%s\n' "$key" "$(sh_quote "$value")" >>"$tmp"
+  fi
+  mv "$tmp" "$file"
+  chmod 600 "$file"
+}
+
+read_secret() {
+  local prompt="$1" value
+  if ! read -rsp "$prompt: " value; then
+    printf '\n' >&2
+    return 1
+  fi
+  printf '\n' >&2
+  printf '%s' "$value"
+}
 
 ask() {
   local var="$1" prompt="$2" def="$3" cur ans
@@ -89,12 +146,12 @@ detect_host() {
 }
 
 log "Сбор параметров"
-TGADMIN_BASE_URL="$(ask TGADMIN_BASE_URL 'Внешний адрес UI' 'http://localhost:8080')"
+TELEMT_UI_BASE_URL="$(ask TELEMT_UI_BASE_URL 'Внешний адрес UI' 'http://localhost:8080')"
 LINK_HOST="$(ask TELEMT_PUBLIC_HOST 'Адрес для ссылок (домен или IP)' "$(detect_host)")"
 LINK_PORT="$(ask TELEMT_PUBLIC_PORT 'Порт для ссылок' '443')"
 TELEMT_API_URL="$(ask TELEMT_API_URL 'Адрес Control API telemt' 'http://telemt:9091')"
-TGADMIN_ALLOWED_CIDRS="$(ask TGADMIN_ALLOWED_CIDRS 'Разрешённые сети для UI' '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')"
-TLS_MODE="$(ask TGADMIN_TLS_MODE 'TLS (none|selfsigned|custom)' 'none')"
+TELEMT_UI_ALLOWED_CIDRS="$(ask TELEMT_UI_ALLOWED_CIDRS 'Разрешённые сети для UI' '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')"
+TLS_MODE="$(ask TELEMT_UI_TLS_MODE 'TLS (none|selfsigned|custom)' 'none')"
 TLS_DOMAIN="$(ask TELEMT_TLS_DOMAIN 'Домен маскировки Fake-TLS' 'petrovich.ru')"
 
 case "$LINK_PORT" in
@@ -105,16 +162,16 @@ if [ "$LINK_PORT" -lt 1 ] || [ "$LINK_PORT" -gt 65535 ]; then
 fi
 case "$TLS_MODE" in
   none|selfsigned|custom) ;;
-  *) die "TGADMIN_TLS_MODE должен быть none|selfsigned|custom" ;;
+  *) die "TELEMT_UI_TLS_MODE должен быть none|selfsigned|custom" ;;
 esac
 
 gen_secret() { openssl rand -base64 32 | tr -d '\n'; }
 
-if [ "$FORCE" -eq 1 ] || [ -z "$(current TGADMIN_SECRET_KEY)" ]; then
-  TGADMIN_SECRET_KEY="$(gen_secret)"
+if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_UI_SECRET_KEY)" ]; then
+  TELEMT_UI_SECRET_KEY="$(gen_secret)"
 fi
-if [ "$FORCE" -eq 1 ] || [ -z "$(current TGADMIN_TOTP_KEY)" ]; then
-  TGADMIN_TOTP_KEY="$(gen_secret)"
+if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_UI_TOTP_KEY)" ]; then
+  TELEMT_UI_TOTP_KEY="$(gen_secret)"
 fi
 if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_API_TOKEN)" ]; then
   TELEMT_API_TOKEN="$(gen_secret)"
@@ -123,8 +180,8 @@ if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_DEFAULT_USER_SECRET)" ]; then
   TELEMT_DEFAULT_USER_SECRET="$(openssl rand -hex 16)"
 fi
 
-TGADMIN_TLS_CERT=""
-TGADMIN_TLS_KEY=""
+TELEMT_UI_TLS_CERT=""
+TELEMT_UI_TLS_KEY=""
 case "$TLS_MODE" in
   none)
     ;;
@@ -138,57 +195,59 @@ case "$TLS_MODE" in
         -keyout "$key" -out "$cert" \
         -subj "/CN=${LINK_HOST:-localhost}" >/dev/null 2>&1
     fi
-    TGADMIN_TLS_CERT="/var/lib/tgadmin/tls/cert.pem"
-    TGADMIN_TLS_KEY="/var/lib/tgadmin/tls/key.pem"
+    TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/cert.pem"
+    TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/key.pem"
     ;;
   custom)
-    src_cert="$(ask TGADMIN_TLS_CERT_SRC 'Путь к сертификату (PEM)' '')"
-    src_key="$(ask TGADMIN_TLS_KEY_SRC 'Путь к ключу (PEM)' '')"
+    src_cert="$(ask TELEMT_UI_TLS_CERT_SRC 'Путь к сертификату (PEM)' '')"
+    src_key="$(ask TELEMT_UI_TLS_KEY_SRC 'Путь к ключу (PEM)' '')"
     [ -r "$src_cert" ] || die "не читается сертификат: $src_cert"
     [ -r "$src_key" ] || die "не читается ключ: $src_key"
     mkdir -p "$DEPLOY_DIR/data/tls"
     cp -f "$src_cert" "$DEPLOY_DIR/data/tls/custom-cert.pem"
     cp -f "$src_key" "$DEPLOY_DIR/data/tls/custom-key.pem"
     chmod 600 "$DEPLOY_DIR/data/tls/custom-key.pem"
-    TGADMIN_TLS_CERT="/var/lib/tgadmin/tls/custom-cert.pem"
-    TGADMIN_TLS_KEY="/var/lib/tgadmin/tls/custom-key.pem"
+    TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/custom-cert.pem"
+    TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/custom-key.pem"
     ;;
 esac
 
 if [ "$(id -u)" -eq 0 ]; then
-  TGADMIN_UID="${TGADMIN_UID:-65532}"
-  TGADMIN_GID="${TGADMIN_GID:-65532}"
+  TELEMT_UI_UID="$(current TELEMT_UI_UID)"; [ -n "$TELEMT_UI_UID" ] || TELEMT_UI_UID=65532
+  TELEMT_UI_GID="$(current TELEMT_UI_GID)"; [ -n "$TELEMT_UI_GID" ] || TELEMT_UI_GID=65532
 else
-  TGADMIN_UID="$(id -u)"
-  TGADMIN_GID="$(id -g)"
+  TELEMT_UI_UID="$(id -u)"
+  TELEMT_UI_GID="$(id -g)"
 fi
 DOCKER_GID="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 999)"
 
 log "Запись $ENV_FILE"
-LOG_LEVEL="$(current TGADMIN_LOG_LEVEL)"; [ -n "$LOG_LEVEL" ] || LOG_LEVEL=info
-COLLECT_INTERVAL="$(current TGADMIN_COLLECT_INTERVAL)"; [ -n "$COLLECT_INTERVAL" ] || COLLECT_INTERVAL=60s
-RETENTION="$(current TGADMIN_RETENTION)"; [ -n "$RETENTION" ] || RETENTION=720h
+LOG_LEVEL="$(current TELEMT_UI_LOG_LEVEL)"; [ -n "$LOG_LEVEL" ] || LOG_LEVEL=info
+COLLECT_INTERVAL="$(current TELEMT_UI_COLLECT_INTERVAL)"; [ -n "$COLLECT_INTERVAL" ] || COLLECT_INTERVAL=60s
+RETENTION="$(current TELEMT_UI_RETENTION)"; [ -n "$RETENTION" ] || RETENTION=720h
 CONTAINER_NAME="$(current TELEMT_CONTAINER_NAME)"; [ -n "$CONTAINER_NAME" ] || CONTAINER_NAME=telemt
 RESTART_MODE="$(current TELEMT_RESTART_MODE)"; [ -n "$RESTART_MODE" ] || RESTART_MODE=docker
-VERSION="$(current TGADMIN_VERSION)"; [ -n "$VERSION" ] || VERSION=dev
+VERSION="$(current TELEMT_UI_VERSION)"; [ -n "$VERSION" ] || VERSION=dev
+ADMIN_PASSWORD="$(current TELEMT_UI_ADMIN_PASSWORD)"
 umask 077
 cat >"$ENV_FILE.tmp" <<EOF
 # Сгенерировано install.sh $(date -u +%Y-%m-%dT%H:%M:%SZ)
-TGADMIN_LISTEN=:8080
-TGADMIN_PORT=8080
-TGADMIN_BASE_URL=$TGADMIN_BASE_URL
-TGADMIN_ALLOWED_CIDRS=$TGADMIN_ALLOWED_CIDRS
-TGADMIN_TRUSTED_PROXIES=$(current TGADMIN_TRUSTED_PROXIES)
-TGADMIN_LOG_LEVEL=$LOG_LEVEL
-TGADMIN_DB_PATH=/var/lib/tgadmin/tgadmin.db
-TGADMIN_SECRET_KEY=$TGADMIN_SECRET_KEY
-TGADMIN_TOTP_KEY=$TGADMIN_TOTP_KEY
-TGADMIN_TLS_CERT=$TGADMIN_TLS_CERT
-TGADMIN_TLS_KEY=$TGADMIN_TLS_KEY
-TGADMIN_COLLECT_INTERVAL=$COLLECT_INTERVAL
-TGADMIN_RETENTION=$RETENTION
-TGADMIN_GEOIP_CITY=$(current TGADMIN_GEOIP_CITY)
-TGADMIN_GEOIP_ASN=$(current TGADMIN_GEOIP_ASN)
+TELEMT_UI_LISTEN=:8080
+TELEMT_UI_PORT=8080
+TELEMT_UI_BASE_URL=$TELEMT_UI_BASE_URL
+TELEMT_UI_ALLOWED_CIDRS=$TELEMT_UI_ALLOWED_CIDRS
+TELEMT_UI_TRUSTED_PROXIES=$(current TELEMT_UI_TRUSTED_PROXIES)
+TELEMT_UI_LOG_LEVEL=$LOG_LEVEL
+TELEMT_UI_DB_PATH=/var/lib/telemt-ui/telemt-ui.db
+TELEMT_UI_ADMIN_PASSWORD=$(sh_quote "$ADMIN_PASSWORD")
+TELEMT_UI_SECRET_KEY=$TELEMT_UI_SECRET_KEY
+TELEMT_UI_TOTP_KEY=$TELEMT_UI_TOTP_KEY
+TELEMT_UI_TLS_CERT=$TELEMT_UI_TLS_CERT
+TELEMT_UI_TLS_KEY=$TELEMT_UI_TLS_KEY
+TELEMT_UI_COLLECT_INTERVAL=$COLLECT_INTERVAL
+TELEMT_UI_RETENTION=$RETENTION
+TELEMT_UI_GEOIP_CITY=$(current TELEMT_UI_GEOIP_CITY)
+TELEMT_UI_GEOIP_ASN=$(current TELEMT_UI_GEOIP_ASN)
 TELEMT_API_URL=$TELEMT_API_URL
 TELEMT_API_TOKEN=$TELEMT_API_TOKEN
 TELEMT_DEFAULT_USER_SECRET=$TELEMT_DEFAULT_USER_SECRET
@@ -198,10 +257,10 @@ TELEMT_RESTART_MODE=$RESTART_MODE
 TELEMT_PUBLIC_HOST=$LINK_HOST
 TELEMT_PUBLIC_PORT=$LINK_PORT
 TELEMT_TLS_DOMAIN=$TLS_DOMAIN
-TGADMIN_UID=$TGADMIN_UID
-TGADMIN_GID=$TGADMIN_GID
+TELEMT_UI_UID=$TELEMT_UI_UID
+TELEMT_UI_GID=$TELEMT_UI_GID
 DOCKER_GID=$DOCKER_GID
-TGADMIN_VERSION=$VERSION
+TELEMT_UI_VERSION=$VERSION
 EOF
 mv "$ENV_FILE.tmp" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
@@ -267,7 +326,7 @@ fi
 
 mkdir -p "$DEPLOY_DIR/data" "$TELEMT_DIR/tlsfront"
 if [ "$(id -u)" -eq 0 ]; then
-  chown -R "$TGADMIN_UID:$TGADMIN_GID" "$DEPLOY_DIR/data" "$TELEMT_DIR"
+  chown -R "$TELEMT_UI_UID:$TELEMT_UI_GID" "$DEPLOY_DIR/data" "$TELEMT_DIR"
 fi
 chmod 750 "$DEPLOY_DIR/data" "$TELEMT_DIR"
 
@@ -277,22 +336,36 @@ if [ "$NO_START" -eq 1 ]; then
 fi
 
 log "Запуск контейнеров"
-docker compose -f "$COMPOSE_FILE" up -d --build
+docker compose -f "$COMPOSE_FILE" up -d --build --remove-orphans
 
 log "Проверка, есть ли пользователи UI"
-users="$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T web user list 2>/dev/null || true)"
+users="$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T telemt-ui user list 2>/dev/null || true)"
 if [ -z "$users" ]; then
-  if [ -n "$(current TGADMIN_ADMIN_PASSWORD)" ]; then
-    printf '%s\n' "$TGADMIN_ADMIN_PASSWORD" |
-      docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T web user add admin --role admin --password-stdin
+  admin_pass=""
+  if [ -n "$(current TELEMT_UI_ADMIN_PASSWORD)" ]; then
+    admin_pass="$(current TELEMT_UI_ADMIN_PASSWORD)"
   elif [ "$NON_INTERACTIVE" -eq 1 ] || [ ! -t 0 ]; then
     admin_pass="$(openssl rand -base64 18 | tr -d '\n')"
-    printf '%s\n' "$admin_pass" |
-      docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T web user add admin --role admin --password-stdin
-    log "Создан пользователь admin. Пароль: $admin_pass"
   else
-    docker compose -f "$COMPOSE_FILE" run --rm --no-deps web user add admin --role admin
+    while :; do
+      first="$(read_secret 'Пароль admin')" || die "ввод пароля прерван"
+      second="$(read_secret 'Повторите пароль admin')" || die "ввод пароля прерван"
+      if [ -z "$first" ]; then
+        log "Пароль не может быть пустым"
+        continue
+      fi
+      if [ "$first" != "$second" ]; then
+        log "Пароли не совпадают"
+        continue
+      fi
+      admin_pass="$first"
+      break
+    done
   fi
+  printf '%s\n' "$admin_pass" |
+    docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T telemt-ui user add admin --role admin --password-stdin
+  set_env_value "$ENV_FILE" TELEMT_UI_ADMIN_PASSWORD "$admin_pass"
+  log "Создан пользователь admin. Пароль сохранён в $ENV_FILE"
 else
   log "Пользователи уже существуют — admin не создаётся"
 fi
@@ -300,16 +373,16 @@ fi
 log "Ожидание /healthz"
 healthy=0
 for _ in $(seq 1 30); do
-  if docker compose -f "$COMPOSE_FILE" exec -T web /tgadmin healthcheck >/dev/null 2>&1; then
+  if docker compose -f "$COMPOSE_FILE" exec -T telemt-ui /telemt-ui healthcheck >/dev/null 2>&1; then
     healthy=1
     break
   fi
   sleep 1
 done
-[ "$healthy" -eq 1 ] || die "healthz не отвечает; смотрите: docker compose -f deploy/docker-compose.yml logs web"
+[ "$healthy" -eq 1 ] || die "healthz не отвечает; смотрите: docker compose -f deploy/docker-compose.yml logs telemt-ui"
 
 log "Готово"
-printf '\nUI:        %s\n' "$TGADMIN_BASE_URL"
+printf '\nUI:        %s\n' "$TELEMT_UI_BASE_URL"
 printf 'Ссылки:    %s:%s\n' "${LINK_HOST:-<адрес>}" "$LINK_PORT"
-printf 'Логи:      docker compose -f deploy/docker-compose.yml logs -f web\n'
+printf 'Логи:      docker compose -f deploy/docker-compose.yml logs -f telemt-ui\n'
 printf 'Обновить:  ./install.sh --force\n'

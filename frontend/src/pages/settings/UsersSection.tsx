@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Dialog, Label, Select, Switch, TextInput } from '@gravity-ui/uikit';
 import { api, ApiError } from '../../api/client';
-import type { Role, User } from '../../api/types';
+import type { Role, SessionInfo, User } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Field } from '../../components/Field';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -16,6 +16,7 @@ export function UsersSection() {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [passwordTarget, setPasswordTarget] = useState<User | null>(null);
+  const [sessionsTarget, setSessionsTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -99,12 +100,16 @@ export function UsersSection() {
       render: (row) => (row.totp_enabled ? <Label theme="success" size="s">включена</Label> : <Label theme="unknown" size="s">выключена</Label>),
     },
     { key: 'last_login', title: 'Последний вход', hideOnMobile: true, render: (row) => formatDateTime(row.last_login_at) },
+    { key: 'last_ip', title: 'Последний IP', hideOnMobile: true, render: (row) => row.last_ip || '—' },
     {
       key: 'actions',
       title: '',
       align: 'right',
       render: (row) => (
         <div className="row-actions">
+          <Button view="flat" size="s" onClick={() => setSessionsTarget(row)}>
+            Сессии
+          </Button>
           <Button view="flat" size="s" onClick={() => setPasswordTarget(row)}>
             Пароль
           </Button>
@@ -153,6 +158,7 @@ export function UsersSection() {
           onSaved={() => setPasswordTarget(null)}
         />
       )}
+      {sessionsTarget && <SessionsDialog user={sessionsTarget} onClose={() => setSessionsTarget(null)} />}
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -275,6 +281,49 @@ function ResetPasswordDialog({ user, onClose, onSaved }: { user: User; onClose: 
         textButtonApply="Сохранить"
         propsButtonApply={{ view: 'action', loading: saving, disabled: !password }}
       />
+    </Dialog>
+  );
+}
+
+function SessionsDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const sessionsQuery = useQuery({
+    queryKey: ['user-sessions', user.id],
+    queryFn: () => api.get<{ sessions: SessionInfo[] | null }>(`/api/users/${user.id}/sessions`),
+  });
+  const sessions = sessionsQuery.data?.sessions ?? [];
+
+  const columns: Column<SessionInfo>[] = [
+    {
+      key: 'ip',
+      title: 'IP',
+      render: (row) => (
+        <span>
+          {row.ip || '—'} {row.current && <Label theme="info" size="s">текущая</Label>}
+        </span>
+      ),
+    },
+    { key: 'user_agent', title: 'Устройство', hideOnMobile: true, render: (row) => row.user_agent || '—' },
+    { key: 'last_seen', title: 'Активность', hideOnMobile: true, render: (row) => formatDateTime(row.last_seen_at ?? row.created_at) },
+    { key: 'expires', title: 'Истекает', hideOnMobile: true, render: (row) => formatDateTime(row.expires_at) },
+  ];
+
+  return (
+    <Dialog open onOpenChange={(value) => !value && onClose()} maxWidth="l">
+      <Dialog.Header caption={`Сессии ${user.username}`} />
+      <Dialog.Body>
+        {sessionsQuery.isLoading && <LoadingBlock text="Загрузка сессий…" />}
+        {sessionsQuery.isError && <ErrorBlock error={sessionsQuery.error} onRetry={() => void sessionsQuery.refetch()} />}
+        {sessionsQuery.data && (
+          <DataTable
+            columns={columns}
+            rows={sessions}
+            rowKey={(row) => row.id}
+            caption="Активные сессии пользователя"
+            empty={<EmptyBlock title="Активных сессий нет" />}
+          />
+        )}
+      </Dialog.Body>
+      <Dialog.Footer onClickButtonCancel={onClose} textButtonCancel="Закрыть" />
     </Dialog>
   );
 }

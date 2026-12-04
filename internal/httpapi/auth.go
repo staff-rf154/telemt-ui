@@ -22,13 +22,14 @@ type userDTO struct {
 	Disabled    bool       `json:"disabled"`
 	CreatedAt   time.Time  `json:"created_at"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	LastIP      string     `json:"last_ip,omitempty"`
 	TOTPEnabled bool       `json:"totp_enabled"`
 }
 
 func (s *Server) userDTO(ctx context.Context, u store.User) userDTO {
 	dto := userDTO{
 		ID: u.ID, Username: u.Username, Role: u.Role, Disabled: u.Disabled,
-		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
+		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt, LastIP: u.LastIP,
 	}
 	if t, err := s.store.GetTOTP(ctx, u.ID); err == nil {
 		dto.TOTPEnabled = t.Enabled
@@ -122,6 +123,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err, "Не удалось создать сессию")
 		return
 	}
+	_ = s.store.UpdateUserLastLogin(r.Context(), user.ID, sess.IP)
 	s.setSessionCookie(w, token, sess.ExpiresAt)
 	s.auditAnon(r, user.Username, "auth.setup", user.Username, "Создан первый администратор")
 	writeJSON(w, http.StatusCreated, meResponse{
@@ -187,7 +189,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.store.ClearLoginAttempts(r.Context(), key)
-	_ = s.store.UpdateUserLastLogin(r.Context(), user.ID)
+	_ = s.store.UpdateUserLastLogin(r.Context(), user.ID, ip)
 	s.setSessionCookie(w, token, sess.ExpiresAt)
 	s.auditAnon(r, user.Username, "auth.login", user.Username, "")
 	writeJSON(w, http.StatusOK, meResponse{

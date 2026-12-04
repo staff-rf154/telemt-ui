@@ -116,7 +116,9 @@ func (d *Dispatcher) deliver(ctx context.Context, item store.WebhookQueueItem) {
 	if secret := d.endpointSecret(ctx, item.URL); secret != "" {
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write([]byte(item.Payload))
-		req.Header.Set("X-Tgadmin-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+		req.Header.Set("X-Telemt-Ui-Signature", signature)
+		req.Header.Set("X-Tgadmin-Signature", signature)
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
@@ -207,7 +209,9 @@ func (d *Dispatcher) Test(ctx context.Context, ep store.WebhookEndpoint) error {
 		if secret, err := d.box.DecryptString(ep.SecretEnc); err == nil && secret != "" {
 			mac := hmac.New(sha256.New, []byte(secret))
 			mac.Write(payload)
-			req.Header.Set("X-Tgadmin-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+			signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+			req.Header.Set("X-Telemt-Ui-Signature", signature)
+			req.Header.Set("X-Tgadmin-Signature", signature)
 		}
 	}
 	resp, err := d.client.Do(req)

@@ -68,6 +68,46 @@ func TestCreateAndGetUser(t *testing.T) {
 	}
 }
 
+func TestUserLastIPAndSessions(t *testing.T) {
+	s := openTest(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	hash, err := auth.HashPassword("correct-horse-battery")
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	u, err := s.CreateUser(ctx, "viewer", hash, "viewer")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := s.UpdateUserLastLogin(ctx, u.ID, "203.0.113.7"); err != nil {
+		t.Fatalf("update last login: %v", err)
+	}
+	got, err := s.GetUserByID(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if got.LastIP != "203.0.113.7" || got.LastLoginAt == nil {
+		t.Fatalf("unexpected last login: ip=%q at=%v", got.LastIP, got.LastLoginAt)
+	}
+
+	now := time.Now().UTC()
+	if _, err := s.CreateSession(ctx, u.ID, "hash-active", "csrf", "198.51.100.5", "ua", now.Add(time.Hour)); err != nil {
+		t.Fatalf("create active session: %v", err)
+	}
+	if _, err := s.CreateSession(ctx, u.ID, "hash-expired", "csrf", "198.51.100.6", "ua", now.Add(-time.Hour)); err != nil {
+		t.Fatalf("create expired session: %v", err)
+	}
+	sessions, err := s.ListUserSessions(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("list sessions: %v", err)
+	}
+	if len(sessions) != 1 || sessions[0].IP != "198.51.100.5" {
+		t.Fatalf("unexpected sessions: %+v", sessions)
+	}
+}
+
 func TestSettingRoundTrip(t *testing.T) {
 	s := openTest(t, Options{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -203,6 +243,25 @@ func TestCloseRejectsWrites(t *testing.T) {
 	}
 	if err := s.AppendAudit(ctx, AuditEvent{Action: "after-close"}); err != ErrClosed {
 		t.Fatalf("expected ErrClosed, got %v", err)
+	}
+}
+
+func TestUnusedTablesDropped(t *testing.T) {
+	s := openTest(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	dropped := []string{"ip_countries", "ui_webauthn", "secrets", "risk_events", "risk_thresholds"}
+	for _, name := range dropped {
+		var count int
+		err := s.reader.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&count)
+		if err != nil {
+			t.Fatalf("check %s: %v", name, err)
+		}
+		if count != 0 {
+			t.Errorf("table %s still exists", name)
+		}
 	}
 }
 

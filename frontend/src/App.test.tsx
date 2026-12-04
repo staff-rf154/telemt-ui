@@ -74,22 +74,8 @@ describe('App', () => {
           telemt_configured: true,
         });
       }
-      if (url.includes('/api/telemetry/summary')) {
-        return jsonResponse({
-          clients_total: 0,
-          clients_enabled: 0,
-          countries: 0,
-          foreign_clients: 0,
-          new_countries_24h: 0,
-          risk_events: 0,
-          traffic_in: 0,
-          traffic_out: 0,
-          traffic_total: 0,
-          telemt: { api_url: '', token_set: false, connected: false },
-        });
-      }
       if (url.includes('/api/clients')) {
-        return jsonResponse({ clients: [], total: 0, page: 1, page_size: 25 });
+        return jsonResponse({ clients: [], total: 0, page: 1, page_size: 25, clients_total: 0, clients_enabled: 0, traffic_total: 0 });
       }
       if (url.includes('/api/telemt/status')) {
         return jsonResponse({ telemt: { api_url: '', token_set: false, connected: false } });

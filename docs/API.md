@@ -22,7 +22,7 @@
 
 ## Аутентификация и CSRF
 
-Сессия хранится в cookie `tgadmin_session` (HttpOnly, SameSite=Lax). После входа
+Сессия хранится в cookie `telemt_ui_session` (HttpOnly, SameSite=Lax). После входа
 в ответе `meResponse` приходит `csrf_token`; его нужно передавать в заголовке
 `X-CSRF-Token` для всех небезопасных методов (`POST`, `PUT`, `PATCH`, `DELETE`).
 Дополнительно проверяется `Origin` (должен совпадать с хостом запроса).
@@ -32,7 +32,8 @@
 ```json
 {
   "user": { "id": "...", "username": "admin", "role": "admin", "disabled": false,
-            "created_at": "2026-01-01T00:00:00Z", "last_login_at": "...", "totp_enabled": false },
+            "created_at": "2026-01-01T00:00:00Z", "last_login_at": "...",
+            "last_ip": "203.0.113.10", "totp_enabled": false },
   "csrf_token": "...",
   "onboarding_required": false,
   "totp_enabled": false,
@@ -50,6 +51,7 @@
 | POST | `/api/auth/login` | публично | `{username, password, totp_code?}` → `meResponse`; при 2FA без кода — 401 `totp_required` |
 | POST | `/api/auth/logout` | вход | `{ok: true}` |
 | GET | `/api/auth/me` | вход | `meResponse` |
+| GET | `/api/auth/sessions` | вход | `{sessions: Session[]}` — активные сессии текущего пользователя |
 | POST | `/api/auth/password` | вход | `{current_password, new_password}` |
 | GET | `/api/auth/totp` | вход | `{enabled, confirmed_at?}` |
 | POST | `/api/auth/totp/setup` | вход | `{secret, otpauth_url, recovery_codes[]}` |
@@ -67,6 +69,24 @@
 | PUT | `/api/users/{id}` | `{role?, disabled?}` | `User` |
 | DELETE | `/api/users/{id}` | — | `{ok: true}` |
 | POST | `/api/users/{id}/password` | `{password}` | `{ok: true}` |
+| GET | `/api/users/{id}/sessions` | — | `{sessions: Session[]}` — активные сессии пользователя |
+
+`User` дополнительно содержит `last_ip` — IP последнего успешного входа.
+
+`Session`:
+
+```json
+{
+  "id": "...", "ip": "203.0.113.10", "user_agent": "Mozilla/5.0 ...",
+  "created_at": "...", "last_seen_at": "...", "expires_at": "...",
+  "current": true
+}
+```
+
+IP берётся из `RemoteAddr`. Если запрос пришёл с доверенного прокси из
+`TELEMT_UI_TRUSTED_PROXIES` (CIDR-список), используется первый адрес
+`X-Forwarded-For`. При прямом доступе на порт панели дополнительная
+настройка не нужна.
 
 Нельзя удалить себя, отключить/понизить или удалить последнего администратора
 (409 `last_admin` / `self_delete`).
@@ -93,13 +113,19 @@
 | GET | `/api/telemt/status` | вход | `{telemt, system?, container?, container_error?}` |
 | POST | `/api/telemt/restart` | admin | перезапуск контейнера, `{ok, state}` |
 | GET | `/api/telemt/users` | вход | `{users: TelemtUser[]}` (IP скрыты для viewer) |
-| GET | `/api/telemt/config` | вход | `{revision?, source, groups, warnings?}` |
+| GET | `/api/telemt/config` | вход | `{revision?, source: "api", groups, warnings?}` |
 | GET | `/api/telemt/config/schema` | вход | `{params: ConfigParam[]}` |
 | PUT | `/api/telemt/config` | admin | `{changes, restart?, restart_confirmed?, dangerous_confirmed?, revision?}` |
 | GET | `/api/telemt/config/history` | вход | `{history, page, page_size}` |
 | POST | `/api/telemt/config/rollback` | admin | `{history_id, restart_confirmed?}` |
-| GET | `/api/telemt/config/export` | вход | TOML-файл |
+| GET | `/api/telemt/config/export` | вход | TOML-файл (собирается из ответа Control API) |
 | POST | `/api/telemt/config/import` | admin | `{toml, apply?, restart_confirmed?}` |
+
+Чтение, запись, экспорт и импорт конфигурации идут только через Control API
+telemt. При отсутствии или недоступности API возвращается 503
+`{code: "telemt_unavailable"}`. `telemt.toml` не читается и не изменяется;
+в `telemt_config` сохраняется санитизированная копия действующего конфига
+(без паролей, токенов и `access.users`).
 
 Применение конфигурации:
 
@@ -114,7 +140,7 @@
 
 | Метод | Путь | Доступ | Назначение |
 | --- | --- | --- | --- |
-| GET | `/api/clients` | вход | `search`, `enabled`, `sort` (`username`/`created_at`/`updated_at`/`last_seen`), `order`, `page`, `page_size` |
+| GET | `/api/clients` | вход | `search`, `enabled`, `sort` (`username`/`created_at`/`updated_at`/`last_seen`), `order`, `page`, `page_size`; ответ `{clients, total, page, page_size, clients_total, clients_enabled, traffic_total}` |
 | POST | `/api/clients` | admin | `{username, secret?, enabled?, ad_tag?, expires_at?, note?, limits?, trusted?}` |
 | GET | `/api/clients/{id}` | вход | `Client` |
 | PUT | `/api/clients/{id}` | admin | частичное обновление, `expires_at: ""` очищает дату |
@@ -143,19 +169,12 @@
   "trusted": [], "quota": { "period_start": "...", "used_bytes": 0 },
   "last_seen_at": "...", "last_ip": "203.0.113.10",
   "country_code": "DE", "country_name": "Germany", "operator": "Hetzner",
-  "unique_ips": 3
+  "unique_ips": 3, "traffic_today": 1048576
 }
 ```
 
-## Телеметрия
-
-| Метод | Путь | Ответ |
-| --- | --- | --- |
-| GET | `/api/telemetry/summary` | `{clients_total, clients_enabled, countries, foreign_clients, new_countries_24h, risk_events, traffic_in, traffic_out, traffic_total, telemt, collector?}` |
-| GET | `/api/telemetry/countries` | `{countries: [{CountryCode, CountryName, Count}]}` |
-| GET | `/api/telemetry/timeseries?days=30` | `{series: [{day, bytes_in, bytes_out, connections}]}` |
-| GET | `/api/telemetry/map` | `{points: MapPoint[]}` (IP скрыт для viewer) |
-| GET | `/api/telemetry/collector` | `{collector?, last_success_at?, last_error?, summary?, geo_available?, geo_build_time?}` |
+`traffic_today` — сумма `bytes_in + bytes_out` клиента за текущие сутки с 00:00
+по локальному времени сервера (из `traffic_daily`).
 
 ## Аудит
 
@@ -167,14 +186,6 @@
 | GET | `/api/audit/export.csv` | — |
 
 Событие: `{ID, TS (unix), ActorID, ActorUsername, ActorIP, ActorCountry, Action, Target, Details}`.
-
-## Риски
-
-| Метод | Путь | Доступ | Тело / ответ |
-| --- | --- | --- | --- |
-| GET | `/api/risk/events` | вход | `{events, page, page_size}` |
-| GET | `/api/risk/thresholds` | вход | `{thresholds: [{ID, Name, Value, UpdatedAt}]}` |
-| PUT | `/api/risk/thresholds` | admin | `{thresholds: {"unique_ips_24h": 10, "connections_1h": 100, "traffic_24h_mb": 1024}}` |
 
 ## Вебхуки
 
@@ -190,8 +201,81 @@
 | GET | `/api/webhooks/log` | `page`, `page_size` |
 
 События: `client.created`, `client.updated`, `client.deleted`,
-`client.secret_rotated`, `telemt.config.updated`, `risk.detected`, `test`, `*`.
+`client.secret_rotated`, `telemt.config.updated`, `test`, `*`.
 Пустой список событий = все события.
+
+### Пример вебхука
+
+Получатель — любой HTTP-endpoint, принимающий `POST` с JSON-телом и
+отвечающий кодом `2xx`. Тело запроса:
+
+```json
+{
+  "event": "client.created",
+  "ts": "2026-12-03T12:00:00Z",
+  "data": { "id": "cl_123", "username": "alice" }
+}
+```
+
+Заголовки запроса:
+
+```http
+POST /hooks/telemt HTTP/1.1
+Content-Type: application/json
+User-Agent: telemt-ui/webhook
+X-Telemt-Ui-Signature: sha256=<hex>
+```
+
+`X-Telemt-Ui-Signature` присутствует, если у endpoint'а задан секрет.
+Подпись — `HMAC-SHA256` от сырого тела запроса с секретом вебхука,
+в hex-кодировке, с префиксом `sha256=`. Для совместимости со старыми
+получателями тот же заголовок дублируется как `X-Tgadmin-Signature`.
+
+Проверка подписи (Node.js / Express):
+
+```js
+import crypto from 'node:crypto';
+
+app.post('/hooks/telemt', express.raw({ type: 'application/json' }), (req, res) => {
+  const expected = 'sha256=' + crypto
+    .createHmac('sha256', process.env.WEBHOOK_SECRET)
+    .update(req.body)
+    .digest('hex');
+  const actual = req.get('X-Telemt-Ui-Signature') ?? '';
+  const ok = actual.length === expected.length &&
+    crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+  if (!ok) return res.status(401).send('bad signature');
+
+  const event = JSON.parse(req.body.toString('utf8'));
+  console.log(event.event, event.data);
+  res.status(200).send('ok');
+});
+```
+
+Проверка подписи (Python / Flask):
+
+```python
+import hashlib, hmac, os
+from flask import Flask, request, abort
+
+app = Flask(__name__)
+SECRET = os.environ["WEBHOOK_SECRET"].encode()
+
+@app.post("/hooks/telemt")
+def hook():
+    body = request.get_data()
+    expected = "sha256=" + hmac.new(
+        SECRET, body, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(expected, request.headers.get("X-Telemt-Ui-Signature", "")):
+        abort(401)
+    return "", 200
+```
+
+Доставка: запросы уходят из очереди не реже одного раза в 10 секунд.
+При сетевой ошибке или ответе не-`2xx` выполняется до 5 попыток с паузами
+60, 120, 240 и 480 секунд; после этого доставка помечается как `failed`.
+Результат каждой попытки виден в `GET /api/webhooks/log`.
 
 ## Резервные копии и квоты
 
@@ -218,6 +302,6 @@
 
 Часть DTO отдаётся с заглавными ключами, потому что структуры объявлены без
 json-тегов: `LinkSettings` (`Host`, `Port`, `Source`), `ConfigHistoryEntry`,
-`CountryCount`, `TrafficDaily`, `TrafficTotals`, `RiskThreshold`, `AuditEvent`,
+`TrafficDaily`, `TrafficTotals`, `AuditEvent`,
 `WebhookLog`, `BackupSchedule`, `BackupStatus`, `QuotaResetSchedule`,
 `ContainerState`. Остальные DTO — `snake_case`.

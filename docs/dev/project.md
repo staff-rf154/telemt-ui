@@ -34,7 +34,7 @@ volume ./data:/var/lib/tgadmin;
 
 volume /var/run/docker.sock:/var/run/docker.sock (rw) — для перезапуска telemt (вариант A);
 
-env: TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml, TELEMT_CONTAINER_NAME=telemt, TELEMT_RESTART_MODE=docker, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_TLS_DOMAIN;
+env: TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TGADMIN_ADMIN_PASSWORD, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml, TELEMT_CONTAINER_NAME=telemt, TELEMT_RESTART_MODE=docker, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_TLS_DOMAIN;
 
 read_only: true, cap_drop: ALL, no-new-privileges, non-root, tmpfs для временных файлов.
 
@@ -61,11 +61,15 @@ TLS: свой сертификат (пути) или самоподписанн�
 
 Генерация секретов: TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY (openssl rand -base64 32), proxy-secret для telemt (если нет).
 
+Пароль первого администратора сохраняется в `deploy/.env` (`TGADMIN_ADMIN_PASSWORD`, открытым текстом, файл chmod 600 и в .gitignore).
+
 Генерация deploy/.env, deploy/telemt/telemt.toml (из шаблона с дефолтами), deploy/telemt/secret.
 
 docker compose up -d --build.
 
-Создание первого администратора: docker compose run --rm web user add admin --role admin (пароль интерактивно).
+Создание первого администратора: `docker compose run --rm web user add admin --role admin`
+(пароль — из `TGADMIN_ADMIN_PASSWORD`, сгенерированный или введённый интерактивно;
+после создания сохраняется в `deploy/.env`).
 
 Проверка GET /healthz → ok; вывод URL и следующих шагов.
 
@@ -74,7 +78,7 @@ docker compose up -d --build.
 Опции: --non-interactive (дефолты из env), --force, --no-start.
 
 1.3. Env (.env.example)
-TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH, TELEMT_CONTAINER_NAME, TELEMT_RESTART_MODE, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_TLS_DOMAIN.
+TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN_ALLOWED_CIDRS, TGADMIN_TRUSTED_PROXIES, TGADMIN_COLLECT_INTERVAL, TGADMIN_RETENTION, TGADMIN_GEOIP_CITY, TGADMIN_GEOIP_ASN, TGADMIN_LOG_LEVEL, TGADMIN_ADMIN_PASSWORD, TELEMT_API_URL, TELEMT_API_TOKEN, TELEMT_CONFIG_PATH, TELEMT_CONTAINER_NAME, TELEMT_RESTART_MODE, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_TLS_DOMAIN.
 
 2. Хранилище: SQLite (единственное)
 2.1. Принцип
@@ -82,14 +86,12 @@ TGADMIN_DB_PATH, TGADMIN_SECRET_KEY, TGADMIN_TOTP_KEY, TGADMIN_BASE_URL, TGADMIN
 
 2.2. Таблицы
 Домен	Таблицы
-UI-пользователи	ui_users, ui_sessions, ui_totp, ui_webauthn
+UI-пользователи	ui_users, ui_sessions, ui_totp
 Настройки	settings (key/value с типом), settings_telemt, settings_links, settings_privacy
-Секреты	secrets (AES-GCM)
 Клиенты telemt	clients, client_limits, client_trusted, client_quota_state
-История IP	ip_history, ip_geo (country_code, country_name, asn, operator), ip_countries
+История IP	ip_history, ip_geo (country_code, country_name, asn, operator)
 Трафик	traffic_daily, traffic_totals
 Аудит	audit_events
-Риск	risk_thresholds, risk_events
 Вебхуки	webhook_queue, webhook_log
 Бэкапы	backup_schedule, backup_status
 Квоты	quota_reset_schedule, quota_reset_log
@@ -143,18 +145,22 @@ API: GET/PUT /api/settings/telemt, POST /api/settings/telemt/check.
 
 Аудит: settings.telemt.update.
 
-4. Ссылки (адрес для подстановки)
-«Настройки» → «Ссылки»:
+4. Ссылки (публичный адрес для ссылок)
+«Настройки» → «Подключение» → «Публичный адрес ссылок»:
 
-link_host (домен / IPv4 / IPv6 без скобок) и link_port (1–65535) — отдельные поля;
+Этот адрес подставляется ТОЛЬКО в генерируемые tg://-ссылки и QR-коды.
+Он не задаёт адрес/порт, на котором работает telemt: тот задаётся в
+`install.sh`. Публичный адрес нужен, если сервер стоит за NAT.
 
-бейдж источника: UI / env / telemt / автоопределено;
+link_host (домен / IPv4 / IPv6 без скобок) и link_port (1–65535) — отдельные
+поля «Публичный хост для ссылок» / «Публичный порт для ссылок»; блок из
+четырёх источников (UI/env/telemt/effective) в интерфейсе не показывается.
 
-живой предпросмотр tg://proxy + QR; «Скопировать»;
+Показывается одна строка с итоговым адресом `host:port`, который сейчас
+попадает в ссылки, и живой предпросмотр tg://proxy.
 
-баннер расхождения с telemt + «Синхронизировать» (подтверждение + аудит).
-
-Приоритет при пустом поле: UI → env (TELEMT_PUBLIC_HOST/PORT) → telemt [general.links] → автоопределение.
+Приоритет при пустом поле (backend): UI → env (TELEMT_PUBLIC_HOST/PORT) →
+telemt [general.links] → автоопределение.
 
 IPv6 в ссылке: [2001:db8::1]:443.
 
@@ -175,9 +181,12 @@ telemt_config(scope, key, value_json, type, source, updated_at, updated_by).
 
 type: bool / int / float / string / enum / array / map / duration / path.
 
-source: default (из файла/шаблона), ui (изменено в интерфейсе), file (загружено из telemt.toml).
+source: default (значение схемы), api (действующий конфиг Control API).
 
-При первом старте: если telemt_config пуста — импорт из TELEMT_CONFIG_PATH; иначе файл не перезаписывает UI-значения, показывается diff.
+`telemt_config` — санитизированная копия действующего конфига Control API.
+При чтении и после успешного применения таблица заменяется целиком;
+секреты, токены и `access.users` не сохраняются. `telemt.toml` приложением
+не читается и не пишется.
 
 5.3. Метаданные параметра — встроены в код + сидируются в config_schema
 Файл internal/telemtconfig/schema.go — источник истины:
@@ -337,7 +346,7 @@ AsideHeader (Gravity): группировка пунктов, активные �
 Sticky-заголовки, плотность (compact/normal), пагинация, пустые состояния с CTA, скелетоны загрузки.
 
 8.4. Экраны
-Список клиентов: KPI-плитки (всего/подозрительные/иностранные/новые страны/трафик/состояние сборщика), компактная панель фильтров, плавающая панель массовых действий.
+Список клиентов: KPI-плитки (всего клиентов/трафик), компактная панель фильтров, плавающая панель массовых действий. В таблице есть столбец «Трафик сегодня» (с 00:00 по локальному времени сервера).
 
 Карточка клиента: липкая шапка (имя, статус, метрики, ссылка/QR/перевыпуск), вкладки (Обзор/Устройства/Лимиты/Аудит) в едином стиле.
 

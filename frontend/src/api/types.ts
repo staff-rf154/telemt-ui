@@ -7,7 +7,18 @@ export interface User {
   disabled: boolean;
   created_at: string;
   last_login_at?: string;
+  last_ip?: string;
   totp_enabled: boolean;
+}
+
+export interface SessionInfo {
+  id: string;
+  ip?: string;
+  user_agent?: string;
+  created_at: string;
+  last_seen_at?: string;
+  expires_at: string;
+  current: boolean;
 }
 
 export interface AuthStatus {
@@ -67,6 +78,7 @@ export interface Client {
   country_name?: string;
   operator?: string;
   unique_ips: number;
+  traffic_today: number;
 }
 
 export interface ClientListResponse {
@@ -74,6 +86,9 @@ export interface ClientListResponse {
   total: number;
   page: number;
   page_size: number;
+  clients_total: number;
+  clients_enabled: number;
+  traffic_total: number;
 }
 
 export interface ClientBody {
@@ -267,70 +282,6 @@ export interface ConfigApplyResult {
   changed_paths?: string[];
   warnings?: string[];
   history_id?: number;
-}
-
-export interface CountryCount {
-  CountryCode: string;
-  CountryName: string;
-  Count: number;
-}
-
-export interface CollectorStatus {
-  running: boolean;
-  last_success_at?: string;
-  last_error_at?: string;
-  last_error?: string;
-}
-
-export interface TelemetrySummary {
-  clients_total: number;
-  clients_enabled: number;
-  countries: number;
-  foreign_clients: number;
-  new_countries_24h: number;
-  risk_events: number;
-  traffic_in: number;
-  traffic_out: number;
-  traffic_total: number;
-  telemt: TelemtStatus;
-  collector?: CollectorStatus;
-}
-
-export interface TelemetrySeriesPoint {
-  day: string;
-  bytes_in: number;
-  bytes_out: number;
-  connections: number;
-}
-
-export interface MapPoint {
-  client_id: string;
-  username: string;
-  ip?: string;
-  country_code: string;
-  country_name: string;
-  operator: string;
-  latitude?: number;
-  longitude?: number;
-  last_seen: string;
-}
-
-export interface RiskThreshold {
-  ID: string;
-  Name: string;
-  Value: number;
-  UpdatedAt: string;
-}
-
-export interface RiskEvent {
-  id: number;
-  ts: string;
-  client_id: string;
-  severity: string;
-  reason: string;
-  country_code: string;
-  details: string;
-  ip?: string;
 }
 
 export interface WebhookEndpoint {

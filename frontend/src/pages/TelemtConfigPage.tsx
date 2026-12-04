@@ -50,24 +50,24 @@ export function TelemtConfigPage() {
   const dirtyKeys = Object.keys(edits);
   const dirtyCount = dirtyKeys.length;
 
-  const filteredGroups = useMemo(() => {
+  const filteredRows = useMemo(() => {
     const term = search.trim().toLowerCase();
     return groups
       .filter((group) => groupFilter === 'all' || group.id === groupFilter)
-      .map((group) => ({
-        ...group,
-        params: group.params.filter((param) => {
-          if (!showAdvanced && param.advanced && !edits[param.key]) return false;
-          if (onlyChanged && edits[param.key] === undefined) return false;
-          if (!term) return true;
-          return (
-            param.key.toLowerCase().includes(term) ||
-            param.label_ru.toLowerCase().includes(term) ||
-            param.description_ru.toLowerCase().includes(term)
-          );
-        }),
-      }))
-      .filter((group) => group.params.length > 0);
+      .flatMap((group) =>
+        group.params
+          .filter((param) => {
+            if (!showAdvanced && param.advanced && !edits[param.key]) return false;
+            if (onlyChanged && edits[param.key] === undefined) return false;
+            if (!term) return true;
+            return (
+              param.key.toLowerCase().includes(term) ||
+              param.label_ru.toLowerCase().includes(term) ||
+              param.description_ru.toLowerCase().includes(term)
+            );
+          })
+          .map((param) => ({ group, param })),
+      );
   }, [groups, groupFilter, search, showAdvanced, onlyChanged, edits]);
 
   const setValue = (param: ConfigParam, value: EditValue) => {
@@ -268,20 +268,33 @@ export function TelemtConfigPage() {
             </div>
           </Card>
 
-          {filteredGroups.length === 0 && <EmptyBlock title="Параметры не найдены" description="Измените поиск или включите расширенные параметры." />}
+          {filteredRows.length === 0 && <EmptyBlock title="Параметры не найдены" description="Измените поиск или включите расширенные параметры." />}
 
-          <div className="stack">
-            {filteredGroups.map((group) => (
-              <ConfigGroupCard
-                key={group.id}
-                group={group}
-                edits={edits}
-                errors={fieldErrors}
-                readOnly={!isAdmin}
-                onChange={setValue}
-              />
-            ))}
-          </div>
+          {filteredRows.length > 0 && (
+            <Card view="filled" padding="l" className="panel">
+              <table className="config-table">
+                <thead>
+                  <tr>
+                    <th>Параметр</th>
+                    <th>Значение</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRows.map(({ group, param }) => (
+                    <ConfigTableRow
+                      key={param.key}
+                      group={group}
+                      param={param}
+                      edits={edits}
+                      errors={fieldErrors}
+                      readOnly={!isAdmin}
+                      onChange={setValue}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          )}
 
           {dirtyCount > 0 && (
             <div className="save-bar" role="region" aria-label="Сохранение конфигурации">
@@ -361,51 +374,48 @@ export function TelemtConfigPage() {
   );
 }
 
-function ConfigGroupCard({
+function ConfigTableRow({
   group,
+  param,
   edits,
   errors,
   readOnly,
   onChange,
 }: {
   group: ConfigGroup;
+  param: ConfigParam;
   edits: Record<string, EditValue>;
   errors: Record<string, string>;
   readOnly: boolean;
   onChange: (param: ConfigParam, value: EditValue) => void;
 }) {
+  const dirty = edits[param.key] !== undefined;
   return (
-    <Card view="filled" padding="l" className="panel">
-      <h2 className="panel__title">{group.label}</h2>
-      <div className="config-list">
-        {group.params.map((param) => (
-          <div className={`config-row${edits[param.key] !== undefined ? ' config-row_dirty' : ''}`} key={param.key}>
-            <div className="config-row__label">
-              <div className="config-row__title">
-                {param.label_ru || param.key}
-                {param.requires_restart && <Label theme="warning" size="s">перезапуск</Label>}
-                {param.dangerous && <Label theme="danger" size="s">опасно</Label>}
-                {param.advanced && <Label theme="unknown" size="s">расширенный</Label>}
-              </div>
-              <div className="hint">{param.description_ru || param.key}</div>
-              <div className="config-row__key mono">{param.key}</div>
-            </div>
-            <div className="config-row__control">
-              <ParamControl param={param} value={edits[param.key]} readOnly={readOnly} onChange={(value) => onChange(param, value)} />
-              {edits[param.key] !== undefined && <div className="hint">Было: {formatValue(param.value)}</div>}
-              {errors[param.key] && <div className="field__error">{errors[param.key]}</div>}
-              {!readOnly && param.editable && !sameValue(currentValue(param, edits[param.key]), param.default) && (
-                <div>
-                  <Button view="flat" size="s" onClick={() => onChange(param, defaultValueFor(param))}>
-                    Сбросить к значению по умолчанию
-                  </Button>
-                </div>
-              )}
-            </div>
+    <tr className={`config-table__row${dirty ? ' config-table__row_dirty' : ''}`}>
+      <td className="config-table__param">
+        <div className="config-table__group">{group.label}</div>
+        <div className="config-row__title">
+          {param.label_ru || param.key}
+          {param.requires_restart && <Label theme="warning" size="s">перезапуск</Label>}
+          {param.dangerous && <Label theme="danger" size="s">опасно</Label>}
+          {param.advanced && <Label theme="unknown" size="s">расширенный</Label>}
+        </div>
+        <div className="hint">{param.description_ru || param.key}</div>
+        <div className="config-row__key mono">{param.key}</div>
+      </td>
+      <td className="config-table__value">
+        <ParamControl param={param} value={edits[param.key]} readOnly={readOnly} onChange={(value) => onChange(param, value)} />
+        {dirty && <div className="hint">Было: {formatValue(param.value)}</div>}
+        {errors[param.key] && <div className="field__error">{errors[param.key]}</div>}
+        {!readOnly && param.editable && !sameValue(currentValue(param, edits[param.key]), param.default) && (
+          <div>
+            <Button view="flat" size="s" onClick={() => onChange(param, defaultValueFor(param))}>
+              Сбросить к значению по умолчанию
+            </Button>
           </div>
-        ))}
-      </div>
-    </Card>
+        )}
+      </td>
+    </tr>
   );
 }
 

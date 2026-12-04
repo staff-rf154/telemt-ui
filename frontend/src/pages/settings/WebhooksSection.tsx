@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Checkbox, Dialog, Label, Switch, TextInput } from '@gravity-ui/uikit';
-import { api, ApiError } from '../../api/client';
+import { api, ApiError, errorMessage } from '../../api/client';
 import type { WebhookEndpoint, WebhookLog } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Field } from '../../components/Field';
@@ -17,10 +17,17 @@ const webhookEvents = [
   'client.deleted',
   'client.secret_rotated',
   'telemt.config.updated',
-  'risk.detected',
   'test',
   '*',
 ];
+
+const webhookSample = {
+  event: 'test',
+  ts: new Date().toISOString(),
+  data: { message: 'Проверка вебхука telemt-ui' },
+};
+
+const webhookSampleJSON = JSON.stringify(webhookSample, null, 2);
 
 export function WebhooksSection() {
   const { isAdmin } = useAuth();
@@ -29,6 +36,7 @@ export function WebhooksSection() {
   const [deleteTarget, setDeleteTarget] = useState<WebhookEndpoint | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [sendingSample, setSendingSample] = useState(false);
 
   const webhooksQuery = useQuery({
     queryKey: ['webhooks'],
@@ -51,7 +59,7 @@ export function WebhooksSection() {
       await api.put(`/api/webhooks/${endpoint.id}`, { enabled });
       await invalidate();
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Не удалось изменить вебхук');
+      notifyError(errorMessage(err));
     }
   };
 
@@ -61,7 +69,7 @@ export function WebhooksSection() {
       notifySuccess('Тестовое событие отправлено');
       await invalidate();
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Вебхук не отвечает');
+      notifyError(errorMessage(err));
     }
   };
 
@@ -74,7 +82,7 @@ export function WebhooksSection() {
       setDeleteTarget(null);
       await invalidate();
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Не удалось удалить вебхук');
+      notifyError(errorMessage(err));
     } finally {
       setDeleting(false);
     }
@@ -89,6 +97,36 @@ export function WebhooksSection() {
   }
 
   const endpoints = webhooksQuery.data?.endpoints ?? [];
+
+  const sendSampleToAll = async () => {
+    if (endpoints.length === 0) return;
+    setSendingSample(true);
+    try {
+      const results = await Promise.allSettled(
+        endpoints.map((endpoint) => api.post(`/api/webhooks/${endpoint.id}/test`)),
+      );
+      const ok = results.filter((result) => result.status === 'fulfilled').length;
+      const failed = results.length - ok;
+      if (failed === 0) {
+        notifySuccess(`Пример отправлен: ${ok} из ${results.length}`);
+      } else {
+        const details = results
+          .map((result, index) =>
+            result.status === 'rejected'
+              ? `${endpoints[index].url}: ${errorMessage(result.reason)}`
+              : null,
+          )
+          .filter((line): line is string => line !== null)
+          .join('\n');
+        notifyError(`Отправлено ${ok} из ${results.length}, ошибок: ${failed}\n${details}`);
+      }
+      await invalidate();
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Не удалось отправить пример');
+    } finally {
+      setSendingSample(false);
+    }
+  };
 
   const columns: Column<WebhookEndpoint>[] = [
     { key: 'url', title: 'URL', render: (row) => <span className="mono break-all">{row.url}</span> },
@@ -159,6 +197,28 @@ export function WebhooksSection() {
             empty={<EmptyBlock title="Вебхуков нет" description="Добавьте endpoint, чтобы получать уведомления о событиях." />}
           />
         )}
+      </Card>
+
+      <Card view="filled" padding="l" className="panel">
+        <div className="panel__head">
+          <h2 className="panel__title">Пример события</h2>
+          <Button
+            view="normal"
+            onClick={() => void sendSampleToAll()}
+            loading={sendingSample}
+            disabled={endpoints.length === 0}
+          >
+            Отправить пример всем
+          </Button>
+        </div>
+        <p className="hint">
+          Тело POST-запроса, которое получают endpoint'ы. Запрос подписывается заголовком
+          <span className="mono"> X-Telemt-Ui-Signature</span> (HMAC-SHA256 с секретом вебхука).
+        </p>
+        <pre className="code-block">{webhookSampleJSON}</pre>
+        <p className="hint">
+          Кнопка отправляет пример на все настроенные endpoint'ы, включая выключенные.
+        </p>
       </Card>
 
       <Card view="filled" padding="l" className="panel">

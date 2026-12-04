@@ -73,7 +73,7 @@ func (s *Server) handleRunBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	name := "tgadmin-" + now.Format("20060102-150405") + ".db"
+	name := "telemt-ui-" + now.Format("20060102-150405") + ".db"
 	dest := filepath.Join(dir, name)
 	interval := time.Duration(schedule.IntervalSecs) * time.Second
 	if interval <= 0 {
@@ -114,7 +114,7 @@ func pruneBackups(dir string, keep int) {
 			continue
 		}
 		n := e.Name()
-		if strings.HasPrefix(n, "tgadmin-") && strings.HasSuffix(n, ".db") {
+		if (strings.HasPrefix(n, "telemt-ui-") || strings.HasPrefix(n, "tgadmin-")) && strings.HasSuffix(n, ".db") {
 			names = append(names, n)
 		}
 	}

@@ -25,7 +25,7 @@ const (
 	ctxSession
 )
 
-const sessionCookie = "tgadmin_session"
+const sessionCookie = "telemt_ui_session"
 
 func userFrom(ctx context.Context) store.User {
 	u, _ := ctx.Value(ctxUser).(store.User)
@@ -219,7 +219,7 @@ func (s *Server) cidrMiddleware(next http.Handler) http.Handler {
 		ip := s.clientIP(r)
 		addr, err := netip.ParseAddr(ip)
 		if err != nil || !s.isAllowed(addr) {
-			writeErr(w, http.StatusForbidden, "ip_denied", "Доступ с этого IP запрещён (TGADMIN_ALLOWED_CIDRS)")
+			writeErr(w, http.StatusForbidden, "ip_denied", "Доступ с этого IP запрещён (TELEMT_UI_ALLOWED_CIDRS)")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -320,7 +320,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 func (s *Server) requireSecrets(w http.ResponseWriter) bool {
 	if s.secrets == nil {
-		writeErr(w, http.StatusServiceUnavailable, "secrets_unavailable", "Шифрование секретов не настроено (TGADMIN_SECRET_KEY)")
+		writeErr(w, http.StatusServiceUnavailable, "secrets_unavailable", "Шифрование секретов не настроено (TELEMT_UI_SECRET_KEY)")
 		return false
 	}
 	return true

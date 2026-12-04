@@ -3,14 +3,13 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Checkbox, Select, TextInput } from '@gravity-ui/uikit';
 import { api, downloadFile } from '../api/client';
-import type { Client, ClientListResponse, TelemetrySummary } from '../api/types';
+import type { Client, ClientListResponse } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader } from '../components/PageHeader';
 import { KpiTile } from '../components/KpiTile';
 import { DataTable, type Column } from '../components/DataTable';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/States';
 import { EnabledBadge } from '../components/Badges';
-import { GeoIpBadge } from '../components/GeoIpBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CreateClientButton } from '../components/ClientCreateDialog';
 import { useDebounced, useSelection } from '../lib/hooks';
@@ -53,20 +52,16 @@ export function ClientsPage() {
     queryFn: () => api.get<ClientListResponse>(`/api/clients?${params.toString()}`),
   });
 
-  const summaryQuery = useQuery({
-    queryKey: ['telemetry-summary'],
-    queryFn: () => api.get<TelemetrySummary>('/api/telemetry/summary'),
-    refetchInterval: 60_000,
-  });
-
   const rows = clientsQuery.data?.clients ?? [];
   const total = clientsQuery.data?.total ?? 0;
+  const clientsTotal = clientsQuery.data?.clients_total ?? total;
+  const clientsEnabled = clientsQuery.data?.clients_enabled ?? 0;
+  const trafficTotal = clientsQuery.data?.traffic_total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const allSelected = rows.length > 0 && rows.every((row) => selected.has(row.id));
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['clients'] });
-    await queryClient.invalidateQueries({ queryKey: ['telemetry-summary'] });
   };
 
   const runAction = (action: PendingAction) => setPending(action);
@@ -154,12 +149,11 @@ export function ClientsPage() {
       },
       { key: 'status', title: 'Статус', render: (client) => <EnabledBadge enabled={client.enabled} /> },
       {
-        key: 'geo',
-        title: 'Гео',
+        key: 'traffic_today',
+        title: 'Трафик сегодня',
+        align: 'right',
         hideOnMobile: true,
-        render: (client) => (
-          <GeoIpBadge countryCode={client.country_code} countryName={client.country_name} operator={client.operator} ip={client.last_ip} />
-        ),
+        render: (client) => formatBytes(client.traffic_today),
       },
       {
         key: 'last_seen',
@@ -202,8 +196,6 @@ export function ClientsPage() {
     [rows, selected, allSelected, isAdmin],
   );
 
-  const summary = summaryQuery.data;
-
   return (
     <div className="page">
       <PageHeader
@@ -223,17 +215,8 @@ export function ClientsPage() {
       />
 
       <section className="kpi-grid" aria-label="Ключевые показатели">
-        <KpiTile label="Всего клиентов" value={formatNumber(summary?.clients_total ?? total)} hint={`${formatNumber(summary?.clients_enabled ?? 0)} активных`} />
-        <KpiTile label="Иностранные" value={formatNumber(summary?.foreign_clients ?? 0)} hint={`Стран: ${formatNumber(summary?.countries ?? 0)}`} />
-        <KpiTile label="Новые страны 24ч" value={formatNumber(summary?.new_countries_24h ?? 0)} tone={(summary?.new_countries_24h ?? 0) > 0 ? 'warning' : 'default'} />
-        <KpiTile label="Трафик" value={formatBytes(summary?.traffic_total ?? 0)} hint={`↑ ${formatBytes(summary?.traffic_in ?? 0)} · ↓ ${formatBytes(summary?.traffic_out ?? 0)}`} />
-        <KpiTile label="События риска" value={formatNumber(summary?.risk_events ?? 0)} tone={(summary?.risk_events ?? 0) > 0 ? 'danger' : 'success'} />
-        <KpiTile
-          label="Сборщик"
-          value={summary?.collector?.running ? 'Работает' : 'Остановлен'}
-          hint={summary?.collector?.last_error ? 'Есть ошибки' : summary?.collector?.last_success_at ? `Обновлён ${formatDateTime(summary.collector.last_success_at)}` : 'Нет данных'}
-          tone={summary?.collector?.running ? 'success' : 'warning'}
-        />
+        <KpiTile label="Всего клиентов" value={formatNumber(clientsTotal)} hint={`${formatNumber(clientsEnabled)} активных`} />
+        <KpiTile label="Трафик" value={formatBytes(trafficTotal)} hint="Всего" />
       </section>
 
       <section className="filters" aria-label="Фильтры клиентов">

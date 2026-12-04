@@ -89,7 +89,7 @@ export function LoginPage() {
           </Button>
         </form>
         <Text variant="caption-2" color="secondary">
-          Доступ ограничен сетями из TGADMIN_ALLOWED_CIDRS. Если вы видите эту страницу, ваш адрес разрешён.
+          Доступ ограничен сетями из TELEMT_UI_ALLOWED_CIDRS. Если вы видите эту страницу, ваш адрес разрешён.
         </Text>
       </Card>
     </div>

@@ -201,6 +201,7 @@ type User struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	LastLoginAt  *time.Time
+	LastIP       string
 }
 
 // CreateUser inserts a UI user. Returns ErrUserExists on duplicate username.
@@ -247,35 +248,15 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 // GetUserByUsername loads a UI user by username.
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
 	row := s.reader.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, role, disabled, created_at, updated_at, last_login_at
+		`SELECT id, username, password_hash, role, disabled, created_at, updated_at, last_login_at, last_ip
 		 FROM ui_users WHERE username = ?`, username)
-	var (
-		u        User
-		disabled int
-		created  int64
-		updated  int64
-		last     sql.NullInt64
-	)
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &updated, &last); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return User{}, ErrNotFound
-		}
-		return User{}, err
-	}
-	u.Disabled = disabled != 0
-	u.CreatedAt = time.Unix(created, 0).UTC()
-	u.UpdatedAt = time.Unix(updated, 0).UTC()
-	if last.Valid {
-		t := time.Unix(last.Int64, 0).UTC()
-		u.LastLoginAt = &t
-	}
-	return u, nil
+	return scanUser(row)
 }
 
 // ListUsers returns all UI users ordered by username.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT id, username, password_hash, role, disabled, created_at, updated_at, last_login_at
+		`SELECT id, username, password_hash, role, disabled, created_at, updated_at, last_login_at, last_ip
 		 FROM ui_users ORDER BY username`)
 	if err != nil {
 		return nil, err
@@ -290,8 +271,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 			created  int64
 			updated  int64
 			last     sql.NullInt64
+			lastIP   sql.NullString
 		)
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &updated, &last); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &updated, &last, &lastIP); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
@@ -300,6 +282,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 		if last.Valid {
 			t := time.Unix(last.Int64, 0).UTC()
 			u.LastLoginAt = &t
+		}
+		if lastIP.Valid {
+			u.LastIP = lastIP.String
 		}
 		users = append(users, u)
 	}

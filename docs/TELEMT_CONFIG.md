@@ -8,8 +8,7 @@
 ## Содержание
 
 - [Доступ и пользователи](#доступ-и-пользователи) — 34
-- [Цензура/маскировка TLS](#цензурамаскировка-tls) — 35
-- [TLS fetch](#tls-fetch) — 8
+- [Цензура/маскировка TLS](#цензурамаскировка-tls) — 43
 - [Переопределения DC](#переопределения-dc) — 2
 - [Прочее](#прочее) — 19
 - [Общие](#общие) — 147
@@ -70,7 +69,7 @@
 
 | Ключ | Название | Описание | Тип | По умолчанию | Флаги |
 | --- | --- | --- | --- | --- | --- |
-| `censorship` | Anti-censorship behavior and traffic shaping configuration. | Anti-censorship behavior and traffic shaping configuration. | `map` | `—` |  |
+| `censorship` | Цензура и маскировка TLS | Настройки обхода цензуры и формирования (шейпинга) трафика. | `map` | `—` |  |
 | `censorship.alpn_enforce` | Принудительно изменяет поведение возврата ALPN в соответствии с предпочтениями клиента. | Принудительно изменяет поведение возврата ALPN в соответствии с предпочтениями клиента. | `bool` | `true` |  |
 | `censorship.exclusive_mask` | Per-SNI TCP targets для fallback-трафика. | Per-SNI TCP targets для fallback-трафика. Если SNI в TLS ClientHello совпадает с ключом, Telemt проксирует это неаутентифицированное соединение на указанный target. Остальной fallback-трафик продолжает использовать существующий `mask_host`/`mask_port` или SNI-aware default masking behavior. | `map` | `{}` |  |
 | `censorship.exclusive_mask.{hostname}` | Configuration value for censorship.exclusive_mask.{hostname}. | Configuration value for censorship.exclusive_mask.{hostname}. | `string` | `—` |  |
@@ -100,16 +99,6 @@
 | `censorship.tls_domain` | Основной TLS-домен, используемый в профиле FakeTLS handshake и как домен SNI по умолчанию. | Основной TLS-домен, используемый в профиле FakeTLS handshake и как домен SNI по умолчанию. | `string` | `"petrovich.ru"` |  |
 | `censorship.tls_domains` | Дополнительные домены TLS для создания нескольких прокси-ссылок. | Дополнительные домены TLS для создания нескольких прокси-ссылок. | `array` | `[]` |  |
 | `censorship.tls_emulation` | Включает эмуляцию поведения сертификата/TLS из кэшированных реальных сайтов. | Включает эмуляцию поведения сертификата/TLS из кэшированных реальных сайтов. | `bool` | `true` |  |
-| `censorship.tls_fetch_scope` | Тег области upstream, используемый для TLS-front метаданных при их получении. | Тег области upstream, используемый для TLS-front метаданных при их получении. Пустое значение сохраняет стандартное поведение маршрутизации upstream. | `string` | `""` | расширенный |
-| `censorship.tls_front_dir` | Путь к директории для хранения кэша сайтов. | Путь к директории для хранения кэша сайтов. | `path` | `"tlsfront"` |  |
-| `censorship.tls_full_cert_ttl_secs` | TTL для отправки полного сертификатного payload’а для каждой пары | TTL для отправки полного сертификатного payload’а для каждой пары (домен, IP клиента). | `int` | `90` |  |
-| `censorship.tls_new_session_tickets` | Количество сообщений `NewSessionTicket`, отправляемых после рукопожатия. | Количество сообщений `NewSessionTicket`, отправляемых после рукопожатия. | `int` | `0` |  |
-| `censorship.unknown_sni_action` | Политика для ClientHello с SNI, отсутствующим в `tls_domain` и `tls_domains`. | Политика для ClientHello с SNI, отсутствующим в `tls_domain` и `tls_domains`. | `enum` | `"drop"` |  |
-
-## TLS fetch
-
-| Ключ | Название | Описание | Тип | По умолчанию | Флаги |
-| --- | --- | --- | --- | --- | --- |
 | `censorship.tls_fetch` | Настройки стратегии получения TLS-front метаданных | Настройки стратегии получения TLS-front метаданных (поведение загрузки и обновления bootstrap и данных эмуляции TLS). | `map` | `—` | расширенный |
 | `censorship.tls_fetch.attempt_timeout_ms` | Лимит таймаута на одну попытку получения профиля TLS | Лимит таймаута на одну попытку получения профиля TLS (мс). | `int` | `5000` | расширенный |
 | `censorship.tls_fetch.deterministic` | Включает детерминированную случайность ClientHello для отладки и тестов. | Включает детерминированную случайность ClientHello для отладки и тестов. Dместо настоящей случайности в TLS ClientHello используется фиксированная (повторяемая) “псевдослучайность”, чтобы поведение можно было воспроизводить. | `bool` | `false` | расширенный |
@@ -118,6 +107,11 @@
 | `censorship.tls_fetch.profiles` | Упорядоченная цепочка fallback-профилей ClientHello для получения TLS-front метаданных. | Упорядоченная цепочка fallback-профилей ClientHello для получения TLS-front метаданных. | `array` | `["modern_chrome_like","modern_firefox_like","compat_tls12","legacy_minimal"]` | расширенный |
 | `censorship.tls_fetch.strict_route` | Если значние `true` и настроен upstream-маршрут, то при ошибках подключения к upstream… | Если значние `true` и настроен upstream-маршрут, то при ошибках подключения к upstream TLS-запрос завершается с ошибкой вместо перехода на прямое TCP-соединение. | `bool` | `true` | расширенный |
 | `censorship.tls_fetch.total_budget_ms` | Общий бюджет “реального времени” | Общий бюджет “реального времени” (wall-clock) на все попытки получения данных через TLS (в миллисекундах). | `int` | `15000` | расширенный |
+| `censorship.tls_fetch_scope` | Тег области upstream, используемый для TLS-front метаданных при их получении. | Тег области upstream, используемый для TLS-front метаданных при их получении. Пустое значение сохраняет стандартное поведение маршрутизации upstream. | `string` | `""` | расширенный |
+| `censorship.tls_front_dir` | Путь к директории для хранения кэша сайтов. | Путь к директории для хранения кэша сайтов. | `path` | `"tlsfront"` |  |
+| `censorship.tls_full_cert_ttl_secs` | TTL для отправки полного сертификатного payload’а для каждой пары | TTL для отправки полного сертификатного payload’а для каждой пары (домен, IP клиента). | `int` | `90` |  |
+| `censorship.tls_new_session_tickets` | Количество сообщений `NewSessionTicket`, отправляемых после рукопожатия. | Количество сообщений `NewSessionTicket`, отправляемых после рукопожатия. | `int` | `0` |  |
+| `censorship.unknown_sni_action` | Политика для ClientHello с SNI, отсутствующим в `tls_domain` и `tls_domains`. | Политика для ClientHello с SNI, отсутствующим в `tls_domain` и `tls_domains`. | `enum` | `"drop"` |  |
 
 ## Переопределения DC
 

@@ -20,11 +20,25 @@ type ConfigValue struct {
 
 // UpsertConfigValues writes a batch of flat config values.
 func (s *Store) UpsertConfigValues(ctx context.Context, scope string, values []ConfigValue) error {
+	return s.writeConfigValues(ctx, scope, values, false)
+}
+
+// ReplaceConfigValues writes a batch replacing all values for the scope.
+func (s *Store) ReplaceConfigValues(ctx context.Context, scope string, values []ConfigValue) error {
+	return s.writeConfigValues(ctx, scope, values, true)
+}
+
+func (s *Store) writeConfigValues(ctx context.Context, scope string, values []ConfigValue, replace bool) error {
 	if scope == "" {
 		return errors.New("store: empty config scope")
 	}
 	now := time.Now().UTC().Unix()
 	return s.enqueue(ctx, prioHigh, func(ctx context.Context, tx *sql.Tx) error {
+		if replace {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM telemt_config WHERE scope = ?`, scope); err != nil {
+				return err
+			}
+		}
 		for _, v := range values {
 			if v.Key == "" || v.ValueJSON == "" {
 				continue

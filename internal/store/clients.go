@@ -41,12 +41,13 @@ type Client struct {
 	Trusted   []string
 	Quota     ClientQuotaState
 
-	LastSeenAt  *time.Time
-	LastIP      string
-	CountryCode string
-	CountryName string
-	Operator    string
-	UniqueIPs   int
+	LastSeenAt   *time.Time
+	LastIP       string
+	CountryCode  string
+	CountryName  string
+	Operator     string
+	UniqueIPs    int
+	TrafficToday int64
 }
 
 // ClientFilter selects clients for ListClients.
@@ -182,7 +183,9 @@ const clientSelect = `SELECT c.id, c.username, c.secret_enc, c.enabled, c.ad_tag
        (SELECT country_code FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_cc,
        (SELECT country_name FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_cn,
        (SELECT operator FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_op,
-       (SELECT COUNT(*) FROM ip_history WHERE client_id = c.id) AS unique_ips
+       (SELECT COUNT(*) FROM ip_history WHERE client_id = c.id) AS unique_ips,
+       (SELECT COALESCE(SUM(td.bytes_in + td.bytes_out), 0) FROM traffic_daily td
+         WHERE td.client_id = c.id AND td.day = strftime('%Y-%m-%d', 'now', 'localtime')) AS traffic_today
 FROM clients c
 LEFT JOIN client_limits l ON l.client_id = c.id
 LEFT JOIN client_quota_state q ON q.client_id = c.id`
@@ -212,12 +215,13 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 		lastCN     sql.NullString
 		lastOp     sql.NullString
 		uniqueIPs  sql.NullInt64
+		today      sql.NullInt64
 	)
 	err := row.Scan(
 		&c.ID, &c.Username, &secret, &enabled, &adTag, &expires, &created, &updated, &note,
 		&maxTCP, &maxIPs, &quotaBytes, &rateUp, &rateDown, &limitsUpd,
 		&period, &used, &quotaUpd,
-		&lastSeen, &lastIP, &lastCC, &lastCN, &lastOp, &uniqueIPs,
+		&lastSeen, &lastIP, &lastCC, &lastCN, &lastOp, &uniqueIPs, &today,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -262,6 +266,7 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 	c.CountryName = lastCN.String
 	c.Operator = lastOp.String
 	c.UniqueIPs = int(uniqueIPs.Int64)
+	c.TrafficToday = today.Int64
 	return c, nil
 }
 

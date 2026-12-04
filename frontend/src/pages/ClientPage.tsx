@@ -62,7 +62,6 @@ export function ClientPage() {
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['client', id] });
     await queryClient.invalidateQueries({ queryKey: ['clients'] });
-    await queryClient.invalidateQueries({ queryKey: ['telemetry-summary'] });
     await queryClient.invalidateQueries({ queryKey: ['client-link', id] });
   };
 
@@ -302,8 +301,7 @@ function OverviewTab({ client, link }: { client: Client; link?: string }) {
         {traffic && (
           <>
             <div className="traffic-summary">
-              <span>Всего ↑ {formatBytes(traffic.totals?.BytesIn ?? 0)}</span>
-              <span>↓ {formatBytes(traffic.totals?.BytesOut ?? 0)}</span>
+              <span>Всего {formatBytes((traffic.totals?.BytesIn ?? 0) + (traffic.totals?.BytesOut ?? 0))}</span>
             </div>
             {(traffic.daily ?? []).length === 0 ? (
               <EmptyBlock title="Данных о трафике пока нет" description="Сборщик заполнит статистику после первых подключений." />

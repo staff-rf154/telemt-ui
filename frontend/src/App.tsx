@@ -11,10 +11,8 @@ import { SetupPage } from './pages/SetupPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { ClientPage } from './pages/ClientPage';
-import { TelemetryPage } from './pages/TelemetryPage';
 import { TelemtConfigPage } from './pages/TelemtConfigPage';
 import { AuditPage } from './pages/AuditPage';
-import { RiskPage } from './pages/RiskPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
 
@@ -79,10 +77,8 @@ function AppRoutes() {
       >
         <Route path="/" element={<ClientsPage />} />
         <Route path="/clients/:id" element={<ClientPage />} />
-        <Route path="/telemetry" element={<TelemetryPage />} />
         <Route path="/config" element={<TelemtConfigPage />} />
         <Route path="/audit" element={<AuditPage />} />
-        <Route path="/risk" element={<RiskPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/profile" element={<ProfilePage />} />
       </Route>

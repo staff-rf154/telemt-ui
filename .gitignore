@@ -1,4 +1,6 @@
 # Binaries
+/telemt-ui
+# legacy binary name
 /tgadmin
 /bin/
 /dist/
@@ -16,6 +18,7 @@
 /deploy/telemt/telemt.toml.lock
 /deploy/telemt/beobachten.txt
 /deploy/telemt/telemt.limit.json
+/deploy/telemt/.backup/
 
 # Frontend
 /frontend/node_modules/

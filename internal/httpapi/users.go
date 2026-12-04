@@ -4,10 +4,65 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/staff-rf154/telemt-ui/internal/auth"
 	"github.com/staff-rf154/telemt-ui/internal/store"
 )
+
+type sessionDTO struct {
+	ID         string     `json:"id"`
+	IP         string     `json:"ip,omitempty"`
+	UserAgent  string     `json:"user_agent,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	Current    bool       `json:"current"`
+}
+
+func (s *Server) sessionDTOs(sessions []store.Session, currentID string) []sessionDTO {
+	out := make([]sessionDTO, 0, len(sessions))
+	for _, sess := range sessions {
+		out = append(out, sessionDTO{
+			ID: sess.ID, IP: sess.IP, UserAgent: sess.UserAgent,
+			CreatedAt: sess.CreatedAt, LastSeenAt: sess.LastSeenAt,
+			ExpiresAt: sess.ExpiresAt, Current: sess.ID == currentID,
+		})
+	}
+	return out
+}
+
+func (s *Server) handleMySessions(w http.ResponseWriter, r *http.Request) {
+	user := userFrom(r.Context())
+	sessions, err := s.store.ListUserSessions(r.Context(), user.ID)
+	if err != nil {
+		s.storeError(w, err, "Не удалось получить сессии")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessions": s.sessionDTOs(sessions, sessionFrom(r.Context()).ID),
+	})
+}
+
+func (s *Server) handleUserSessions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.store.GetUserByID(r.Context(), id); err != nil {
+		s.storeError(w, err, "Пользователь не найден")
+		return
+	}
+	sessions, err := s.store.ListUserSessions(r.Context(), id)
+	if err != nil {
+		s.storeError(w, err, "Не удалось получить сессии")
+		return
+	}
+	current := ""
+	if sessionFrom(r.Context()).UserID == id {
+		current = sessionFrom(r.Context()).ID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessions": s.sessionDTOs(sessions, current),
+	})
+}
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.store.ListUsers(r.Context())

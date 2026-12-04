@@ -65,14 +65,14 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprint(os.Stdout, `telemt-ui (tgadmin)
+	fmt.Fprint(os.Stdout, `telemt-ui
 
 Использование:
-  tgadmin serve                 запустить веб-интерфейс
-  tgadmin user add <username>   создать пользователя
-  tgadmin user list             список пользователей
-  tgadmin healthcheck           проверить /healthz
-  tgadmin version               версия
+  telemt-ui serve                 запустить веб-интерфейс
+  telemt-ui user add <username>   создать пользователя
+  telemt-ui user list             список пользователей
+  telemt-ui healthcheck           проверить /healthz
+  telemt-ui version               версия
 
 Переменные окружения описаны в .env.example и docs/STORAGE.md.
 `)
@@ -125,7 +125,7 @@ func serve(logger *log.Logger) error {
 		return fmt.Errorf("store: %w", err)
 	}
 	if cfg.SecretKey == "" {
-		return errors.New("TGADMIN_SECRET_KEY is required")
+		return errors.New("TELEMT_UI_SECRET_KEY is required")
 	}
 	secrets, err := secretbox.New(cfg.SecretKey)
 	if err != nil {
@@ -164,7 +164,7 @@ func serve(logger *log.Logger) error {
 	geoResolver := geo.New(cfg.GeoIPCity, cfg.GeoIPASN, logger.Printf)
 	m := metrics.New()
 	hooks := webhook.New(st, secrets, m, logger)
-	coll := collector.New(st, telemtClient, geoResolver, m, hooks, logger, cfg.CollectInterval)
+	coll := collector.New(st, telemtClient, geoResolver, m, logger, cfg.CollectInterval)
 
 	api := httpapi.New(httpapi.Options{
 		Config: cfg, Store: st, Logger: logger, Secrets: secrets, TOTPBox: totpBox,

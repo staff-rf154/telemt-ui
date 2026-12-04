@@ -5,13 +5,11 @@ import { AsideHeader } from '@gravity-ui/navigation';
 import { Button, Label } from '@gravity-ui/uikit';
 import {
   ArrowRightFromSquare,
-  ChartLine,
   Gear,
   ListCheck,
   Moon,
   Person,
   Persons,
-  Shield,
   Sliders,
   Sun,
 } from '@gravity-ui/icons';
@@ -30,10 +28,8 @@ type MenuEntry = {
 
 const menu: MenuEntry[] = [
   { id: 'clients', title: 'Клиенты', path: '/', icon: Persons },
-  { id: 'telemetry', title: 'Телеметрия', path: '/telemetry', icon: ChartLine },
   { id: 'config', title: 'Конфигурация telemt', path: '/config', icon: Sliders },
   { id: 'audit', title: 'Аудит', path: '/audit', icon: ListCheck, adminOnly: true },
-  { id: 'risk', title: 'Риск', path: '/risk', icon: Shield },
   { id: 'settings', title: 'Настройки', path: '/settings', icon: Gear },
   { id: 'profile', title: 'Профиль', path: '/profile', icon: Person },
 ];

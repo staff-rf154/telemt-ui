@@ -2,16 +2,16 @@
 
 telemt-ui применяет часть изменений конфигурации без перезапуска (reload через
 Control API), но параметры с `requires_restart` и явный перезапуск требуют
-перезапустить контейнер `telemt`. Используется **вариант A**: web-контейнер
-обращается к Docker Engine API через смонтированный `docker.sock` и перезапускает
+перезапустить контейнер `telemt`. Используется **вариант A**: контейнер
+`telemt-ui` обращается к Docker Engine API через смонтированный `docker.sock` и перезапускает
 соседний контейнер по имени.
 
 ## Как это работает
 
 - `TELEMT_RESTART_MODE=docker` (по умолчанию) — включён Docker-клиент.
-- `TGADMIN_DOCKER_SOCKET=/var/run/docker.sock` — путь к сокету.
+- `TELEMT_UI_DOCKER_SOCKET=/var/run/docker.sock` — путь к сокету.
 - `TELEMT_CONTAINER_NAME=telemt` — имя контейнера, который перезапускается.
-- `TGADMIN_TELEMT_RESTART_TIMEOUT=60s` — сколько ждать состояния `running` после
+- `TELEMT_UI_TELEMT_RESTART_TIMEOUT=60s` — сколько ждать состояния `running` после
   перезапуска.
 - Применение конфигурации: `POST /containers/{name}/restart?t=10`, затем опрос
   `GET /containers/{name}/json` до `Running && !Restarting` или таймаута.
@@ -19,7 +19,7 @@ Control API), но параметры с `requires_restart` и явный пер
   UI показывает предупреждение «перезапустите telemt вручную», а изменения
   конфигурации всё равно сохраняются.
 
-В compose web-сервис получает:
+В compose сервис `telemt-ui` получает:
 
 ```yaml
 volumes:
@@ -38,7 +38,7 @@ group_add:
 
 Рекомендации:
 
-1. **Отдельный пользователь/группа.** Запускайте web-контейнер от non-root
+1. **Отдельный пользователь/группа.** Запускайте контейнер `telemt-ui` от non-root
    пользователя и добавляйте только группу сокета (`group_add`), а не `--privileged`.
 2. **Минимальные права.** В compose уже включены `cap_drop: ALL`,
    `no-new-privileges:true`, `read_only: true` и tmpfs. Не ослабляйте их.
@@ -46,7 +46,7 @@ group_add:
    не используйте один и тот же Docker daemon для чужих нагрузок.
 4. **Rootless Docker / Podman.** Предпочтительны rootless Docker или Podman с
    сокетом пользователя (`$XDG_RUNTIME_DIR/docker.sock` или
-   `$XDG_RUNTIME_DIR/podman/podman.sock`). Укажите путь в `TGADMIN_DOCKER_SOCKET`.
+   `$XDG_RUNTIME_DIR/podman/podman.sock`). Укажите путь в `TELEMT_UI_DOCKER_SOCKET`.
 5. **Альтернативы без сокета:**
    - `TELEMT_RESTART_MODE=sidecar` — рядом с telemt работает sidecar, который
      слушает команды и перезапускает процесс;
@@ -55,7 +55,7 @@ group_add:
    доверенный компонент на хосте.
 6. **Аудит.** Каждый перезапуск и изменение конфигурации попадает в журнал аудита
    (`telemt.restart`, `telemt.config.update`). Проверяйте журнал регулярно.
-7. **Сеть.** Панель по умолчанию доступна только из `TGADMIN_ALLOWED_CIDRS`.
+7. **Сеть.** Панель по умолчанию доступна только из `TELEMT_UI_ALLOWED_CIDRS`.
    Не публикуйте её в интернет без reverse proxy, TLS и дополнительной защиты.
 
 ## Проверка
@@ -64,8 +64,8 @@ group_add:
 # группа сокета
 stat -c '%g' /var/run/docker.sock
 
-# права из web-контейнера
-docker compose -f deploy/docker-compose.yml exec web \
+# права из контейнера telemt-ui
+docker compose -f deploy/docker-compose.yml exec telemt-ui \
   sh -c 'wget -qO- --unix-socket /var/run/docker.sock http://localhost/version'
 
 # состояние telemt через API

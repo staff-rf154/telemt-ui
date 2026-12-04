@@ -5,7 +5,7 @@ services:
     image: ghcr.io/telemt/telemt:3.5.17
     container_name: ${TELEMT_CONTAINER_NAME:-telemt}
     restart: unless-stopped
-    user: "${TGADMIN_UID:-65532}:${TGADMIN_GID:-65532}"
+    user: "${TELEMT_UI_UID:-65532}:${TELEMT_UI_GID:-65532}"
     working_dir: /run/telemt
     command: ["/etc/telemt/telemt.toml"]
     ports:
@@ -39,33 +39,33 @@ services:
         max-size: "50m"
         max-file: "5"
 
-  web:
+  telemt-ui:
     build:
       context: ..
       dockerfile: Dockerfile
       args:
-        VERSION: ${TGADMIN_VERSION:-dev}
-    image: telemt-ui/tgadmin:${TGADMIN_VERSION:-dev}
-    container_name: tgadmin
+        VERSION: ${TELEMT_UI_VERSION:-dev}
+    image: telemt-ui/telemt-ui:${TELEMT_UI_VERSION:-dev}
+    container_name: telemt-ui
     restart: unless-stopped
-    user: "${TGADMIN_UID:-65532}:${TGADMIN_GID:-65532}"
+    user: "${TELEMT_UI_UID:-65532}:${TELEMT_UI_GID:-65532}"
     group_add:
       - "${DOCKER_GID:-999}"
     depends_on:
       telemt:
         condition: service_started
     ports:
-      - "${TGADMIN_PORT:-8080}:8080"
+      - "${TELEMT_UI_PORT:-8080}:8080"
     volumes:
-      - ./data:/var/lib/tgadmin:rw
+      - ./data:/var/lib/telemt-ui:rw
       - ./telemt:/etc/telemt:rw
       - /var/run/docker.sock:/var/run/docker.sock
     env_file:
       - path: .env
         required: false
     environment:
-      - TGADMIN_DB_PATH=/var/lib/tgadmin/tgadmin.db
-      - TGADMIN_LISTEN=:8080
+      - TELEMT_UI_DB_PATH=/var/lib/telemt-ui/telemt-ui.db
+      - TELEMT_UI_LISTEN=:8080
       - TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m

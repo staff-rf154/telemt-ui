@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Label, Select, TextInput } from '@gravity-ui/uikit';
 import { api, ApiError } from '../api/client';
-import type { TOTPSetupResponse } from '../api/types';
+import type { SessionInfo, TOTPSetupResponse } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { useThemeMode, type ThemeMode } from '../theme/ThemeContext';
 import { PageHeader } from '../components/PageHeader';
 import { Field } from '../components/Field';
+import { DataTable, type Column } from '../components/DataTable';
+import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/States';
 import { QrCard } from '../components/QrCard';
 import { CopyButton } from '../components/CopyButton';
 import { formatDateTime } from '../lib/format';
@@ -50,6 +52,10 @@ export function ProfilePage() {
                 <dd>{formatDateTime(me.user.last_login_at)}</dd>
               </div>
               <div>
+                <dt>Последний IP</dt>
+                <dd>{me.user.last_ip || '—'}</dd>
+              </div>
+              <div>
                 <dt>2FA</dt>
                 <dd>{me.totp_enabled ? <Label theme="success" size="s">включена</Label> : <Label theme="unknown" size="s">выключена</Label>}</dd>
               </div>
@@ -79,7 +85,52 @@ export function ProfilePage() {
         <ChangePasswordCard />
         <TwoFactorCard />
       </div>
+
+      <ActiveSessionsCard />
     </div>
+  );
+}
+
+function ActiveSessionsCard() {
+  const sessionsQuery = useQuery({
+    queryKey: ['my-sessions'],
+    queryFn: () => api.get<{ sessions: SessionInfo[] | null }>('/api/auth/sessions'),
+  });
+  const sessions = sessionsQuery.data?.sessions ?? [];
+
+  const columns: Column<SessionInfo>[] = [
+    {
+      key: 'ip',
+      title: 'IP',
+      render: (row) => (
+        <span>
+          {row.ip || '—'} {row.current && <Label theme="info" size="s">текущая</Label>}
+        </span>
+      ),
+    },
+    { key: 'user_agent', title: 'Устройство', hideOnMobile: true, render: (row) => row.user_agent || '—' },
+    { key: 'last_seen', title: 'Активность', hideOnMobile: true, render: (row) => formatDateTime(row.last_seen_at ?? row.created_at) },
+    { key: 'expires', title: 'Истекает', hideOnMobile: true, render: (row) => formatDateTime(row.expires_at) },
+  ];
+
+  return (
+    <Card view="filled" padding="l" className="panel">
+      <div className="panel__head">
+        <h2 className="panel__title">Активные сессии</h2>
+      </div>
+      <p className="hint">Сессии с вашей учётной записью. Если видите незнакомую, смените пароль — остальные сессии завершатся.</p>
+      {sessionsQuery.isLoading && <LoadingBlock text="Загрузка сессий…" />}
+      {sessionsQuery.isError && <ErrorBlock error={sessionsQuery.error} onRetry={() => void sessionsQuery.refetch()} />}
+      {sessionsQuery.data && (
+        <DataTable
+          columns={columns}
+          rows={sessions}
+          rowKey={(row) => row.id}
+          caption="Ваши активные сессии"
+          empty={<EmptyBlock title="Активных сессий нет" />}
+        />
+      )}
+    </Card>
   );
 }
 

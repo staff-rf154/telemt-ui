@@ -18,11 +18,6 @@ import (
 	"github.com/staff-rf154/telemt-ui/internal/telemtclient"
 )
 
-// Notifier receives collector events.
-type Notifier interface {
-	Notify(ctx context.Context, event string, data any)
-}
-
 // Status is the collector state for the UI.
 type Status struct {
 	Running       bool       `json:"running"`
@@ -37,7 +32,6 @@ type Collector struct {
 	client  *telemtclient.Client
 	geo     *geo.Resolver
 	metrics *metrics.Metrics
-	notify  Notifier
 	log     *log.Logger
 	every   time.Duration
 
@@ -46,31 +40,29 @@ type Collector struct {
 	lastErrAt time.Time
 	lastErr   string
 
-	running atomic.Bool
-
-	riskMu   sync.Mutex
-	lastRisk map[string]time.Time
+	started atomic.Bool
+	busy    atomic.Bool
 }
 
 // New creates a collector.
-func New(st *store.Store, client *telemtclient.Client, resolver *geo.Resolver, m *metrics.Metrics, notify Notifier, logger *log.Logger, every time.Duration) *Collector {
+func New(st *store.Store, client *telemtclient.Client, resolver *geo.Resolver, m *metrics.Metrics, logger *log.Logger, every time.Duration) *Collector {
 	if every <= 0 {
 		every = time.Minute
 	}
 	return &Collector{
-		store:    st,
-		client:   client,
-		geo:      resolver,
-		metrics:  m,
-		notify:   notify,
-		log:      logger,
-		every:    every,
-		lastRisk: make(map[string]time.Time),
+		store:   st,
+		client:  client,
+		geo:     resolver,
+		metrics: m,
+		log:     logger,
+		every:   every,
 	}
 }
 
 // Start runs the collector and cleanup loops until ctx is cancelled.
 func (c *Collector) Start(ctx context.Context) {
+	c.started.Store(true)
+	defer c.started.Store(false)
 	go c.cleanupLoop(ctx)
 	ticker := time.NewTicker(c.every)
 	defer ticker.Stop()
@@ -106,7 +98,7 @@ func (c *Collector) cleanupLoop(ctx context.Context) {
 func (c *Collector) Status() Status {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	s := Status{Running: c.running.Load(), LastError: c.lastErr}
+	s := Status{Running: c.started.Load(), LastError: c.lastErr}
 	if !c.lastOK.IsZero() {
 		t := c.lastOK
 		s.LastSuccessAt = &t
@@ -120,10 +112,10 @@ func (c *Collector) Status() Status {
 
 // RunOnce performs one collection cycle.
 func (c *Collector) RunOnce(ctx context.Context) error {
-	if !c.running.CompareAndSwap(false, true) {
+	if !c.busy.CompareAndSwap(false, true) {
 		return nil
 	}
-	defer c.running.Store(false)
+	defer c.busy.Store(false)
 
 	if c.client == nil || c.client.BaseURL() == "" || c.client.Token() == "" {
 		return nil
@@ -171,12 +163,6 @@ func (c *Collector) collect(ctx context.Context) error {
 	if activeErr != nil {
 		c.log.Printf("collector: active ips: %v", activeErr)
 	}
-	thresholds, _ := c.store.ListRiskThresholds(ctx)
-	thresholdMap := make(map[string]float64, len(thresholds))
-	for _, t := range thresholds {
-		thresholdMap[t.ID] = t.Value
-	}
-
 	quotaByUser := make(map[string]telemtclient.UserQuota, len(quotas))
 	for _, q := range quotas {
 		quotaByUser[q.Username] = q
@@ -187,7 +173,7 @@ func (c *Collector) collect(ctx context.Context) error {
 	}
 
 	now := time.Now().UTC()
-	day := now.Format("2006-01-02")
+	day := now.Local().Format("2006-01-02")
 	var partial []string
 	for _, u := range users {
 		client, err := c.ensureClient(ctx, u)
@@ -195,27 +181,35 @@ func (c *Collector) collect(ctx context.Context) error {
 			partial = append(partial, fmt.Sprintf("%s: %v", u.Username, err))
 			continue
 		}
+		prevTotal, counterErr := c.store.GetClientTrafficCounter(ctx, client.ID)
+		if counterErr != nil && !errors.Is(counterErr, store.ErrNotFound) {
+			partial = append(partial, fmt.Sprintf("%s: счётчик трафика: %v", u.Username, counterErr))
+		}
 		var delta int64
-		if q, ok := quotaByUser[u.Username]; ok {
-			cur := int64(q.UsedBytes)
-			delta = cur - client.Quota.UsedBytes
+		if counterErr == nil {
+			delta = u.TotalOctets - prevTotal
 			if delta < 0 {
-				delta = cur
+				delta = u.TotalOctets
 			}
-			if delta > 0 {
-				if err := c.store.AddTrafficDaily(ctx, day, client.ID, 0, delta, 0); err != nil {
-					partial = append(partial, fmt.Sprintf("%s: трафик: %v", u.Username, err))
-				}
-				if err := c.store.AddTrafficTotals(ctx, client.ID, 0, delta); err != nil {
-					partial = append(partial, fmt.Sprintf("%s: итоги: %v", u.Username, err))
-				}
+		}
+		if delta > 0 {
+			if err := c.store.AddTrafficDaily(ctx, day, client.ID, 0, delta, 0); err != nil {
+				partial = append(partial, fmt.Sprintf("%s: трафик: %v", u.Username, err))
 			}
+			if err := c.store.AddTrafficTotals(ctx, client.ID, 0, delta); err != nil {
+				partial = append(partial, fmt.Sprintf("%s: итоги: %v", u.Username, err))
+			}
+		}
+		if err := c.store.SetClientTrafficCounter(ctx, client.ID, u.TotalOctets); err != nil {
+			partial = append(partial, fmt.Sprintf("%s: счётчик трафика: %v", u.Username, err))
+		}
+		if q, ok := quotaByUser[u.Username]; ok {
 			var periodStart *time.Time
 			if q.LastResetEpoch > 0 {
 				t := time.Unix(int64(q.LastResetEpoch), 0).UTC()
 				periodStart = &t
 			}
-			if err := c.store.SetClientQuotaState(ctx, client.ID, cur, periodStart); err != nil {
+			if err := c.store.SetClientQuotaState(ctx, client.ID, int64(q.UsedBytes), periodStart); err != nil {
 				partial = append(partial, fmt.Sprintf("%s: квота: %v", u.Username, err))
 			}
 		}
@@ -240,7 +234,6 @@ func (c *Collector) collect(ctx context.Context) error {
 				partial = append(partial, fmt.Sprintf("%s: IP %s: %v", u.Username, ip, err))
 			}
 		}
-		c.evaluateRisk(ctx, client, u, delta, thresholdMap)
 	}
 
 	payload, _ := json.Marshal(map[string]any{
@@ -293,55 +286,4 @@ func (c *Collector) ensureClient(ctx context.Context, u telemtclient.User) (stor
 	existing.ExpiresAt = expires
 	existing.Limits = limits
 	return c.store.UpdateClient(ctx, existing)
-}
-
-func (c *Collector) evaluateRisk(ctx context.Context, client store.Client, u telemtclient.User, trafficDelta int64, thresholds map[string]float64) {
-	check := func(reason, severity, details string, value, limit float64) {
-		if limit <= 0 || value <= limit {
-			return
-		}
-		key := client.ID + "|" + reason
-		c.riskMu.Lock()
-		last, seen := c.lastRisk[key]
-		if seen && time.Since(last) < time.Hour {
-			c.riskMu.Unlock()
-			return
-		}
-		c.lastRisk[key] = time.Now()
-		c.riskMu.Unlock()
-		ev := store.RiskEvent{
-			ClientID: client.ID, Severity: severity, Reason: reason, Details: details,
-			IP: client.LastIP, CountryCode: client.CountryCode,
-		}
-		if err := c.store.AppendRiskEvent(ctx, ev); err != nil {
-			c.log.Printf("collector: risk event: %v", err)
-			return
-		}
-		if c.notify != nil {
-			c.notify.Notify(ctx, "risk.detected", map[string]any{
-				"client_id": client.ID, "username": client.Username,
-				"severity": severity, "reason": reason, "details": details,
-			})
-		}
-	}
-	check("unique_ips_24h", "medium",
-		fmt.Sprintf("Уникальных IP: %d (порог %.0f)", u.ActiveUniqueIPs, thresholds["unique_ips_24h"]),
-		float64(u.ActiveUniqueIPs), thresholds["unique_ips_24h"])
-	check("connections_1h", "medium",
-		fmt.Sprintf("Активных соединений: %d (порог %.0f)", u.CurrentConnections, thresholds["connections_1h"]),
-		float64(u.CurrentConnections), thresholds["connections_1h"])
-	if trafficDelta > 0 {
-		mb := float64(trafficDelta) / (1024 * 1024)
-		check("traffic_24h_mb", "high",
-			fmt.Sprintf("Трафик за интервал: %.1f МБ (порог %.0f МБ)", mb, thresholds["traffic_24h_mb"]),
-			mb, thresholds["traffic_24h_mb"])
-	}
-	// Prune old dedup entries.
-	c.riskMu.Lock()
-	for k, ts := range c.lastRisk {
-		if time.Since(ts) > 2*time.Hour {
-			delete(c.lastRisk, k)
-		}
-	}
-	c.riskMu.Unlock()
 }

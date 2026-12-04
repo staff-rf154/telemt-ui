@@ -73,7 +73,7 @@ func (r *Runner) maybeBackup(ctx context.Context) {
 		r.log.Printf("maintenance: backup dir: %v", err)
 		return
 	}
-	name := "tgadmin-" + now.Format("20060102-150405") + ".db"
+	name := "telemt-ui-" + now.Format("20060102-150405") + ".db"
 	dest := filepath.Join(r.backupDir, name)
 	interval := time.Duration(schedule.IntervalSecs) * time.Second
 	if interval <= 0 {
@@ -113,7 +113,7 @@ func prune(dir string, keep int) {
 			continue
 		}
 		n := e.Name()
-		if strings.HasPrefix(n, "tgadmin-") && strings.HasSuffix(n, ".db") {
+		if (strings.HasPrefix(n, "telemt-ui-") || strings.HasPrefix(n, "tgadmin-")) && strings.HasSuffix(n, ".db") {
 			names = append(names, n)
 		}
 	}
