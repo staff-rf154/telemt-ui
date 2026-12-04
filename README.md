@@ -1,12 +1,63 @@
 # telemt-ui
 
 Веб-интерфейс для управления [telemt](https://github.com/telemt/telemt) —
-MTProto-прокси для Telegram. Разворачивается в двух контейнерах
-(`telemt` + `telemt-ui`), использует SQLite как единственное хранилище, имеет
-русский SPA-интерфейс и управляет конфигурацией telemt через Control API.
+MTProto-прокси для Telegram. Панель работает в двух контейнерах
+(`telemt` + `telemt-ui`), хранит данные в SQLite и управляет конфигурацией
+telemt через Control API.
 
-> Нужен более расширенный функционал? Смотрите отдельный проект
-> [McConfig/telemt-admin](https://github.com/McConfig/telemt-admin).
+## Быстрый старт
+
+**Требования:** Linux-сервер, Docker Engine с Docker Compose v2, `openssl`,
+`curl`.
+
+```bash
+git clone https://github.com/staff-rf154/telemt-ui.git
+cd telemt-ui
+./install.sh
+```
+
+Установщик последовательно:
+
+1. проверяет зависимости;
+2. запрашивает внешний адрес панели, публичный хост и порт для ссылок `tg://`,
+   адрес Control API, разрешённые сети и режим TLS;
+3. генерирует секреты и создаёт `deploy/.env` и `deploy/telemt/telemt.toml`;
+4. запускает контейнеры `telemt` и `telemt-ui`;
+5. создаёт администратора и сохраняет пароль в `deploy/.env`
+   (`TELEMT_UI_ADMIN_PASSWORD`);
+6. дожидается ответа `GET /healthz`.
+
+Откройте адрес панели (по умолчанию `http://<сервер>:8080`) и войдите под
+учётной записью `admin` с сохранённым паролем.
+
+Неинтерактивная установка:
+
+```bash
+TELEMT_UI_BASE_URL=https://proxy.example.com \
+TELEMT_PUBLIC_HOST=proxy.example.com \
+TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
+./install.sh --non-interactive
+```
+
+Поддерживаемые переменные: `TELEMT_UI_BASE_URL`, `TELEMT_PUBLIC_HOST`,
+`TELEMT_PUBLIC_PORT`, `TELEMT_API_URL`, `TELEMT_UI_ALLOWED_CIDRS`,
+`TELEMT_UI_TLS_MODE`, `TELEMT_UI_TLS_CERT_SRC`, `TELEMT_UI_TLS_KEY_SRC`,
+`TELEMT_UI_ADMIN_PASSWORD`.
+
+Флаги установщика:
+
+- `--non-interactive` — без вопросов, значения из env и значений по умолчанию;
+- `--no-start` — подготовить файлы, но не запускать контейнеры;
+- `--force` — перегенерировать секреты и `telemt.toml`;
+- `--help` — справка.
+
+Повторный запуск не перезаписывает секреты и `telemt.toml` без `--force`.
+
+Ручной запуск и обновление контейнеров:
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d --build
+```
 
 ## Возможности
 
@@ -21,68 +72,12 @@ MTProto-прокси для Telegram. Разворачивается в двух
   импорт/экспорт TOML через Control API, история и откат.
 - **Настройки:** подключение к Control API, публичные ссылки, приватность
   для роли viewer, резервные копии, сброс квот, пользователи панели.
+- **Пользователи панели:** роли `admin` и `viewer`, IP последнего входа,
+  активные сессии с IP и устройством.
 - **Аудит:** фильтры по действию, автору, объекту и периоду, экспорт CSV.
 - **Профиль:** смена пароля, 2FA (TOTP + резервные коды), темы оформления.
 - **Онбординг:** проверка Control API при первом входе и сохранение токена
   в зашифрованном виде.
-- **Роли:** `admin` и `viewer`; наблюдатель видит данные, но не меняет их.
-
-## Быстрый старт
-
-Требования: Docker + Docker Compose v2, `openssl`.
-
-```bash
-./install.sh
-```
-
-Скрипт:
-
-1. проверяет зависимости;
-2. спрашивает минимальные параметры (внешний адрес UI, адрес для ссылок,
-   адрес Control API, разрешённые сети, TLS);
-3. генерирует секреты и файлы `deploy/.env`, `deploy/telemt/telemt.toml`;
-4. поднимает два контейнера (`telemt` и `telemt-ui`);
-5. создаёт первого администратора UI и сохраняет пароль в `deploy/.env`
-   (`TELEMT_UI_ADMIN_PASSWORD`);
-6. проверяет `GET /healthz`.
-
-Неинтерактивный режим:
-
-```bash
-TELEMT_UI_BASE_URL=https://proxy.example.com \
-TELEMT_PUBLIC_HOST=proxy.example.com \
-TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
-./install.sh --non-interactive
-```
-
-Поддерживаемые переменные неинтерактивного режима: `TELEMT_UI_BASE_URL`,
-`TELEMT_PUBLIC_HOST`, `TELEMT_PUBLIC_PORT`, `TELEMT_API_URL`,
-`TELEMT_UI_ALLOWED_CIDRS`, `TELEMT_UI_TLS_MODE`, `TELEMT_UI_TLS_CERT_SRC`,
-`TELEMT_UI_TLS_KEY_SRC`, `TELEMT_UI_ADMIN_PASSWORD`.
-
-Повторный запуск идемпотентен: секреты и `telemt.toml` не перезаписываются
-без `--force`. Флаг `--no-start` готовит файлы без запуска контейнеров.
-
-При обновлении со старой версии, где контейнер панели назывался `tgadmin`,
-`install.sh` переименовывает ключи `TGADMIN_*` в `deploy/.env` и удаляет
-устаревший контейнер через `--remove-orphans`. При ручном запуске используйте
-`docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans`.
-
-## Имена и обозначения
-
-- проект и образ панели — `telemt-ui`;
-- исполняемый файл и контейнер панели — `telemt-ui`;
-- сервис панели в `deploy/docker-compose.yml` — `telemt-ui`
-  (`container_name: telemt-ui`);
-- префикс переменных окружения панели — `TELEMT_UI_`;
-- база данных по умолчанию — `telemt-ui.db`;
-- cookie сессии — `telemt_ui_session`.
-
-Старые имена `tgadmin`, `TGADMIN_*` и `tgadmin.db` поддерживаются как
-алиасы для совместимости: `config.Load` читает `TGADMIN_*`, если новая
-переменная не задана, а `telemt-ui.db` подхватывает существующий
-`tgadmin.db`. `install.sh` переименовывает ключи `TGADMIN_*` в
-`deploy/.env` при запуске.
 
 ## Разработка
 
@@ -92,7 +87,7 @@ make test           # go test -race + тесты фронтенда
 make vet
 make dev            # go run ./cmd/telemt-ui serve
 make compose-config # проверка deploy/docker-compose.yml
-go run ./hack/gen-config-docs docs/TELEMT_CONFIG.md  # перегенерация справочника
+go run ./hack/gen-config-docs docs/TELEMT_CONFIG.md  # справочник telemt.toml
 ```
 
 Локальный запуск:
@@ -120,13 +115,13 @@ internal/telemtconfig/ схема и валидация telemt.toml
 internal/maintenance/ фоновые задачи и retention
 internal/metrics/     Prometheus-метрики
 internal/secretbox/   AES-GCM для секретов
-internal/webhook/     доставка вебхуков (API, в UI раздел скрыт)
+internal/webhook/     доставка вебхуков
 internal/cli/         CLI пользователей
 internal/version/     версия сборки
 frontend/             Vite + React + TypeScript + Gravity UI
 deploy/               docker-compose.yml, telemt.toml.example
 hack/                 генератор справочника конфигурации
-scripts/              вспомогательные скрипты (restore.sh и др.)
+scripts/              вспомогательные скрипты
 docs/                 API, хранилище, контейнер, справочник telemt.toml
 install.sh            установщик
 ```
@@ -145,19 +140,20 @@ install.sh            установщик
 
 - Пароли — Argon2id, минимум 12 символов.
 - Секреты — AES-GCM (ключи из env), не логируются.
-- `telemt-ui` (панель): non-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`,
-  tmpfs для `/tmp`; доступ к `docker.sock` только для управления контейнером
-  telemt (см. [docs/CONTAINER_CONTROL.md](docs/CONTAINER_CONTROL.md)).
+- `telemt-ui` (панель): non-root, `read_only`, `cap_drop: ALL`,
+  `no-new-privileges`, tmpfs для `/tmp`; доступ к `docker.sock` только для
+  управления контейнером telemt
+  (см. [docs/CONTAINER_CONTROL.md](docs/CONTAINER_CONTROL.md)).
 - CSRF-заголовок `X-CSRF-Token` и проверка `Origin` для небезопасных методов.
 - Доступ к UI ограничивается `TELEMT_UI_ALLOWED_CIDRS`; доверенные прокси
   задаются через `TELEMT_UI_TRUSTED_PROXIES`.
 - 2FA (TOTP + резервные коды), аудит действий.
 
-## Похожий проект с более расширенным функционалом
+## Расширенный функционал
 
 Если возможностей этой панели недостаточно, есть отдельный проект
-**[McConfig/telemt-admin](https://github.com/McConfig/telemt-admin)** —
-«Web UI for managing telemt MTProto proxy users». В нём шире набор функций:
+**[McConfig/telemt-admin](https://github.com/McConfig/telemt-admin)** — Web UI
+для управления пользователями telemt MTProto с более широким набором функций:
 хранение в Valkey, сервисные аккаунты и API-токены, passkeys (WebAuthn),
 отчёт по рискам, GeoIP-аналитика, вебхуки, импорт/экспорт конфигурации,
 диагностика и демо-стенд.
