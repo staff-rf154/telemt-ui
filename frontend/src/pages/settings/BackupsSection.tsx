@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Label, Switch, TextInput } from '@gravity-ui/uikit';
-import { api, ApiError } from '../../api/client';
-import type { BackupsResponse } from '../../api/types';
+import { api, ApiError, downloadFile, uploadFile } from '../../api/client';
+import type { BackupFile, BackupsResponse } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Field } from '../../components/Field';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { LoadingBlock, ErrorBlock } from '../../components/States';
-import { formatDateTime, formatSeconds } from '../../lib/format';
+import { DataTable, type Column } from '../../components/DataTable';
+import { LoadingBlock, ErrorBlock, EmptyBlock } from '../../components/States';
+import { formatBytes, formatDateTime, formatSeconds } from '../../lib/format';
 import { notifyError, notifySuccess } from '../../lib/toaster';
 
 export function BackupsSection() {
@@ -22,6 +23,7 @@ export function BackupsSection() {
 function BackupsCard() {
   const { isAdmin } = useAuth();
   const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [enabled, setEnabled] = useState(false);
   const [intervalHours, setIntervalHours] = useState('24');
   const [keep, setKeep] = useState('7');
@@ -29,6 +31,10 @@ function BackupsCard() {
   const [saving, setSaving] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
   const [running, setRunning] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<File | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const backupsQuery = useQuery({
     queryKey: ['backups'],
@@ -81,24 +87,187 @@ function BackupsCard() {
     }
   };
 
+  const reloadAfterRestart = () => {
+    window.setTimeout(() => window.location.reload(), 6000);
+  };
+
+  const download = async (name: string) => {
+    try {
+      await downloadFile(`/api/backups/download?name=${encodeURIComponent(name)}`);
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Не удалось скачать файл');
+    }
+  };
+
+  const restore = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      await api.post('/api/backups/restore', { name: restoreTarget });
+      setRestoreTarget(null);
+      notifySuccess('Восстановление запущено. Панель перезапустится.');
+      reloadAfterRestart();
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Не удалось восстановить резервную копию');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const upload = async () => {
+    if (!pendingUpload) return;
+    setUploading(true);
+    try {
+      await uploadFile('/api/backups/upload', pendingUpload);
+      setPendingUpload(null);
+      notifySuccess('Файл загружен. Восстановление запущено, панель перезапустится.');
+      reloadAfterRestart();
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Не удалось загрузить резервную копию');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) setPendingUpload(file);
+  };
+
   const data = backupsQuery.data;
+  const files = data?.files ?? [];
+  const status = data?.status;
+  const lastAt = status?.LastFinishedAt || status?.LastStartedAt;
+  const startedDate = status?.LastStartedAt ? new Date(status.LastStartedAt) : null;
+  const finishedDate = status?.LastFinishedAt ? new Date(status.LastFinishedAt) : null;
+  const durationSecs =
+    startedDate && finishedDate && !Number.isNaN(startedDate.getTime()) && !Number.isNaN(finishedDate.getTime())
+      ? (finishedDate.getTime() - startedDate.getTime()) / 1000
+      : null;
+  const statusText = !status?.LastStatus
+    ? 'Не выполнялось'
+    : status.LastStatus === 'ok'
+      ? 'Успешно'
+      : status.LastStatus === 'error'
+        ? 'Ошибка'
+        : status.LastStatus;
+
+  const columns: Column<BackupFile>[] = [
+    {
+      key: 'name',
+      title: 'Файл',
+      render: (row) => <span className="mono">{row.name}</span>,
+    },
+    {
+      key: 'size',
+      title: 'Размер',
+      align: 'right',
+      render: (row) => formatBytes(row.size),
+    },
+    {
+      key: 'modified',
+      title: 'Изменён',
+      hideOnMobile: true,
+      render: (row) => formatDateTime(row.modified_at),
+    },
+    {
+      key: 'actions',
+      title: '',
+      align: 'right',
+      render: (row) => (
+        <div className="row-actions">
+          <Button view="flat" size="s" onClick={() => void download(row.name)}>
+            Скачать
+          </Button>
+          {isAdmin && (
+            <Button view="flat" size="s" onClick={() => setRestoreTarget(row.name)}>
+              Восстановить
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
     <Card view="filled" padding="l" className="panel">
       <div className="panel__head">
         <h2 className="panel__title">Резервные копии</h2>
         {isAdmin && (
-          <Button view="outlined" onClick={() => setRunOpen(true)}>
-            Создать копию сейчас
-          </Button>
+          <div className="row-actions">
+            <Button view="outlined" onClick={() => fileInputRef.current?.click()}>
+              Загрузить с ПК
+            </Button>
+            <Button view="outlined" onClick={() => setRunOpen(true)}>
+              Создать копию сейчас
+            </Button>
+          </div>
         )}
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".db,.sqlite,application/octet-stream"
+        style={{ display: 'none' }}
+        onChange={onPickFile}
+      />
 
       {backupsQuery.isLoading && <LoadingBlock text="Загрузка расписания…" />}
       {backupsQuery.isError && <ErrorBlock error={backupsQuery.error} />}
 
       {data && (
         <>
+          <dl className="details">
+            <div>
+              <dt>Последняя копия</dt>
+              <dd>
+                {formatDateTime(lastAt)}
+                {durationSecs !== null && durationSecs >= 1 && (
+                  <span className="hint"> · {formatSeconds(durationSecs)}</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>Следующий запуск</dt>
+              <dd>{formatDateTime(status?.NextRunAt)}</dd>
+            </div>
+            <div>
+              <dt>Статус</dt>
+              <dd>
+                <Label
+                  theme={
+                    status?.LastStatus === 'ok' ? 'success' : status?.LastStatus === 'error' ? 'danger' : 'info'
+                  }
+                  size="s"
+                >
+                  {statusText}
+                </Label>
+              </dd>
+            </div>
+          </dl>
+          {status?.LastError && <Alert theme="danger" title="Ошибка" message={status.LastError} />}
+
+          <DataTable
+            columns={columns}
+            rows={files}
+            rowKey={(row) => row.name}
+            caption="Файлы резервных копий"
+            empty={
+              <EmptyBlock
+                title="Резервных копий нет"
+                description="Выберите файл базы данных на компьютере, чтобы загрузить и восстановить его."
+                action={
+                  isAdmin ? (
+                    <Button view="action" onClick={() => fileInputRef.current?.click()}>
+                      Выбрать файл на ПК
+                    </Button>
+                  ) : undefined
+                }
+              />
+            }
+          />
+
           <div className="form">
             <div className="switch-row">
               <Switch checked={enabled} onUpdate={setEnabled} disabled={!isAdmin} content="Автоматические резервные копии" />
@@ -119,38 +288,6 @@ function BackupsCard() {
               </div>
             )}
           </div>
-
-          <dl className="details details_bordered">
-            <div>
-              <dt>Последний запуск</dt>
-              <dd>{formatDateTime(data.status.LastStartedAt)}</dd>
-            </div>
-            <div>
-              <dt>Завершено</dt>
-              <dd>{formatDateTime(data.status.LastFinishedAt)}</dd>
-            </div>
-            <div>
-              <dt>Статус</dt>
-              <dd>
-                <Label theme={data.status.LastStatus === 'ok' ? 'success' : data.status.LastStatus === 'error' ? 'danger' : 'info'} size="s">
-                  {data.status.LastStatus || 'не выполнялось'}
-                </Label>
-              </dd>
-            </div>
-            <div>
-              <dt>Файл</dt>
-              <dd className="mono">{data.status.LastPath || '—'}</dd>
-            </div>
-            <div>
-              <dt>Следующий запуск</dt>
-              <dd>{formatDateTime(data.status.NextRunAt)}</dd>
-            </div>
-            <div>
-              <dt>Интервал</dt>
-              <dd>{formatSeconds(data.schedule.IntervalSecs)}</dd>
-            </div>
-          </dl>
-          {data.status.LastError && <Alert theme="danger" title="Ошибка" message={data.status.LastError} />}
         </>
       )}
 
@@ -162,6 +299,38 @@ function BackupsCard() {
         confirmLabel="Создать"
         onClose={() => setRunOpen(false)}
         onConfirm={() => void run()}
+      />
+
+      <ConfirmDialog
+        open={restoreTarget !== null}
+        title="Восстановить резервную копию?"
+        description={
+          <>
+            Текущая база данных будет сохранена рядом как <span className="mono">.pre-restore-*</span>, затем панель
+            перезапустится. Все изменения после <span className="mono">{restoreTarget}</span> будут потеряны.
+          </>
+        }
+        danger
+        loading={restoring}
+        confirmLabel="Восстановить"
+        onClose={() => setRestoreTarget(null)}
+        onConfirm={() => void restore()}
+      />
+
+      <ConfirmDialog
+        open={pendingUpload !== null}
+        title="Загрузить и восстановить?"
+        description={
+          <>
+            Файл <span className="mono">{pendingUpload?.name}</span> будет загружен и использован для восстановления.
+            Панель перезапустится, текущая база сохранится как <span className="mono">.pre-restore-*</span>.
+          </>
+        }
+        danger
+        loading={uploading}
+        confirmLabel="Загрузить и восстановить"
+        onClose={() => setPendingUpload(null)}
+        onConfirm={() => void upload()}
       />
     </Card>
   );

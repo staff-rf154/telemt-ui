@@ -265,6 +265,50 @@ func TestUnusedTablesDropped(t *testing.T) {
 	}
 }
 
+func TestSetBackupScheduleReschedulesNextRun(t *testing.T) {
+	s := openTest(t, Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	started := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	oldNext := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
+	if err := s.SetBackupStatus(ctx, BackupStatus{
+		LastStartedAt: &started, LastFinishedAt: &started, LastStatus: "ok", NextRunAt: &oldNext,
+	}); err != nil {
+		t.Fatalf("seed status: %v", err)
+	}
+
+	const interval = int64(2 * 60 * 60)
+	if err := s.SetBackupSchedule(ctx, BackupSchedule{Enabled: true, IntervalSecs: interval, Keep: 7}); err != nil {
+		t.Fatalf("set schedule: %v", err)
+	}
+	status, err := s.GetBackupStatus(ctx)
+	if err != nil {
+		t.Fatalf("get status: %v", err)
+	}
+	if status.NextRunAt == nil {
+		t.Fatal("next_run_at not set after enabling schedule")
+	}
+	want := time.Now().UTC().Add(time.Duration(interval) * time.Second)
+	if diff := status.NextRunAt.Sub(want); diff < -5*time.Second || diff > 5*time.Second {
+		t.Fatalf("next_run_at = %v, want ~%v (diff %v)", status.NextRunAt, want, diff)
+	}
+	if !status.NextRunAt.Before(oldNext) {
+		t.Fatalf("next_run_at not recalculated: %v >= %v", status.NextRunAt, oldNext)
+	}
+
+	if err := s.SetBackupSchedule(ctx, BackupSchedule{Enabled: false, IntervalSecs: interval, Keep: 7}); err != nil {
+		t.Fatalf("disable schedule: %v", err)
+	}
+	status, err = s.GetBackupStatus(ctx)
+	if err != nil {
+		t.Fatalf("get status after disable: %v", err)
+	}
+	if status.NextRunAt != nil {
+		t.Fatalf("next_run_at = %v, want nil after disabling schedule", status.NextRunAt)
+	}
+}
+
 func TestMigrationsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "migrate.db")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

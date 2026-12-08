@@ -48,6 +48,8 @@ describe('App', () => {
 
     expect(await screen.findByText('Вход в панель управления telemt')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Войти' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Имя пользователя').tagName).toBe('INPUT');
+    expect(screen.getByText('Имя пользователя').closest('.g-text-input')).toBeNull();
   });
 
   it('перенаправляет на первичную настройку, если администратор ещё не создан', async () => {
@@ -87,5 +89,50 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { name: 'Клиенты' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Клиентов пока нет')).toBeInTheDocument());
+  });
+
+  it('на узком экране показывает мобильную шапку вместо сайдбара', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as unknown as MediaQueryList,
+    );
+
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/auth/status')) {
+        return jsonResponse({ setup_required: false, authenticated: true });
+      }
+      if (url.includes('/api/auth/me')) {
+        return jsonResponse({
+          user: { id: 'u1', username: 'admin', role: 'admin', disabled: false, created_at: '2026-01-01T00:00:00Z', totp_enabled: false },
+          csrf_token: 'csrf',
+          onboarding_required: false,
+          totp_enabled: false,
+          viewer_show_ip: true,
+          telemt_configured: true,
+        });
+      }
+      if (url.includes('/api/clients')) {
+        return jsonResponse({ clients: [], total: 0, page: 1, page_size: 25, clients_total: 0, clients_enabled: 0, traffic_total: 0 });
+      }
+      if (url.includes('/api/telemt/status')) {
+        return jsonResponse({ telemt: { api_url: '', token_set: false, connected: false } });
+      }
+      return jsonResponse({});
+    });
+
+    renderApp('/');
+
+    expect(await screen.findByRole('button', { name: 'Открыть меню' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Основная навигация' })).not.toBeInTheDocument();
   });
 });

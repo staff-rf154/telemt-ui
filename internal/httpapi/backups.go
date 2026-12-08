@@ -1,15 +1,32 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/staff-rf154/telemt-ui/internal/backups"
 	"github.com/staff-rf154/telemt-ui/internal/store"
 )
+
+type backupFile struct {
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	ModifiedAt string `json:"modified_at"`
+}
+
+func (s *Server) backupDir() string {
+	if s.cfg != nil && s.cfg.BackupDir != "" {
+		return s.cfg.BackupDir
+	}
+	return "./data/backups"
+}
 
 func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
 	schedule, err := s.store.GetBackupSchedule(r.Context())
@@ -21,7 +38,201 @@ func (s *Server) handleGetBackups(w http.ResponseWriter, r *http.Request) {
 	quota, _ := s.store.GetQuotaResetSchedule(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schedule": schedule, "status": status, "quota_reset": quota,
+		"files": listBackupFiles(s.backupDir()),
 	})
+}
+
+func listBackupFiles(dir string) []backupFile {
+	entries := backups.List(dir)
+	out := make([]backupFile, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, backupFile{
+			Name:       entry.Name,
+			Size:       entry.Size,
+			ModifiedAt: entry.Modified.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
+	path, ok := backups.Resolve(s.backupDir(), r.URL.Query().Get("name"))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad_request", "Некорректное имя файла")
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		writeErr(w, http.StatusNotFound, "not_found", "Резервная копия не найдена")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(path)))
+	http.ServeFile(w, r, path)
+}
+
+func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	name, ok := backups.Resolve(s.backupDir(), body.Name)
+	if !ok {
+		writeFieldErr(w, http.StatusBadRequest, "Проверьте файл", map[string]string{"name": "Некорректное имя файла"})
+		return
+	}
+	if _, err := os.Stat(name); err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "Резервная копия не найдена")
+		return
+	}
+	if err := s.restoreFromFile(r.Context(), name); err != nil {
+		writeErr(w, http.StatusBadRequest, "restore_failed", "Не удалось восстановить: "+err.Error())
+		return
+	}
+	s.audit(r, "backup.restore", name, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart_required": true})
+	s.scheduleRestart()
+}
+
+func (s *Server) handleUploadBackup(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "Ожидается multipart-загрузка файла")
+		return
+	}
+	dir := s.backupDir()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		s.storeError(w, err, "Не удалось создать каталог резервных копий")
+		return
+	}
+
+	dest := ""
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "upload_failed", "Не удалось прочитать файл: "+err.Error())
+			return
+		}
+		if part.FormName() != "file" || part.FileName() == "" {
+			_ = part.Close()
+			continue
+		}
+		_, full, err := backups.NewPath(dir, sanitizeUploadName(part.FileName()))
+		if err != nil {
+			_ = part.Close()
+			writeErr(w, http.StatusInternalServerError, "upload_failed", "Не удалось создать каталог: "+err.Error())
+			return
+		}
+		dest = full
+		if err := saveUpload(part, dest); err != nil {
+			_ = part.Close()
+			_ = os.RemoveAll(filepath.Dir(dest))
+			writeErr(w, http.StatusInternalServerError, "upload_failed", "Не удалось сохранить файл: "+err.Error())
+			return
+		}
+		_ = part.Close()
+		break
+	}
+	if dest == "" {
+		writeErr(w, http.StatusBadRequest, "file_required", "Выберите файл резервной копии")
+		return
+	}
+
+	if _, err := store.InspectBackup(r.Context(), dest); err != nil {
+		_ = os.RemoveAll(filepath.Dir(dest))
+		writeErr(w, http.StatusBadRequest, "invalid_backup", "Файл не является корректной резервной копией: "+err.Error())
+		return
+	}
+	if err := s.restoreFromFile(r.Context(), dest); err != nil {
+		writeErr(w, http.StatusBadRequest, "restore_failed", "Не удалось восстановить: "+err.Error())
+		return
+	}
+	s.audit(r, "backup.upload", dest, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart_required": true, "path": dest})
+	s.scheduleRestart()
+}
+
+func saveUpload(src io.Reader, dest string) error {
+	tmp := dest + ".upload"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, src); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (s *Server) restoreFromFile(ctx context.Context, path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	version, err := store.InspectBackup(ctx, abs)
+	if err != nil {
+		return err
+	}
+	current, err := s.store.SchemaVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if version > current {
+		return fmt.Errorf("файл создан более новой версией (схема %d, текущая %d)", version, current)
+	}
+	return store.RequestRestore(s.store.Path(), abs)
+}
+
+func sanitizeUploadName(name string) string {
+	base := filepath.Base(strings.ReplaceAll(name, `\`, "/"))
+	var b strings.Builder
+	for _, r := range base {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	clean := strings.Trim(strings.TrimSpace(b.String()), ".")
+	if clean == "" {
+		clean = "uploaded"
+	}
+	if !strings.HasSuffix(strings.ToLower(clean), ".db") {
+		clean += ".db"
+	}
+	return clean
+}
+
+func (s *Server) scheduleRestart() {
+	if s.restart == nil {
+		return
+	}
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		s.restart()
+	}()
 }
 
 func (s *Server) handleSetBackups(w http.ResponseWriter, r *http.Request) {
@@ -64,17 +275,12 @@ func (s *Server) handleRunBackup(w http.ResponseWriter, r *http.Request) {
 	if keep <= 0 {
 		keep = 7
 	}
-	dir := "./data/backups"
-	if s.cfg != nil && s.cfg.BackupDir != "" {
-		dir = s.cfg.BackupDir
-	}
+	dir := s.backupDir()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		s.storeError(w, err, "Не удалось создать каталог резервных копий")
 		return
 	}
 	now := time.Now().UTC()
-	name := "telemt-ui-" + now.Format("20060102-150405") + ".db"
-	dest := filepath.Join(dir, name)
 	interval := time.Duration(schedule.IntervalSecs) * time.Second
 	if interval <= 0 {
 		interval = 24 * time.Hour
@@ -85,44 +291,23 @@ func (s *Server) handleRunBackup(w http.ResponseWriter, r *http.Request) {
 		LastStartedAt: &now, LastFinishedAt: prev.LastFinishedAt, LastStatus: "running",
 		LastPath: prev.LastPath, NextRunAt: &next,
 	})
-	if err := s.store.Backup(r.Context(), dest); err != nil {
+	dest, err := backups.Create(r.Context(), s.store, dir, now)
+	if err != nil {
 		_ = s.store.SetBackupStatus(r.Context(), store.BackupStatus{
 			LastStartedAt: &now, LastFinishedAt: &now, LastStatus: "error",
-			LastPath: dest, LastError: err.Error(), NextRunAt: &next,
+			LastPath: prev.LastPath, LastError: err.Error(), NextRunAt: &next,
 		})
 		writeErr(w, http.StatusInternalServerError, "backup_failed", "Резервная копия не создана: "+err.Error())
 		return
 	}
 	finished := time.Now().UTC()
-	pruneBackups(dir, keep)
+	backups.Prune(dir, keep)
 	_ = s.store.SetBackupStatus(r.Context(), store.BackupStatus{
 		LastStartedAt: &now, LastFinishedAt: &finished, LastStatus: "ok",
 		LastPath: dest, NextRunAt: &next,
 	})
 	s.audit(r, "backup.run", dest, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": dest, "finished_at": finished})
-}
-
-func pruneBackups(dir string, keep int) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		n := e.Name()
-		if (strings.HasPrefix(n, "telemt-ui-") || strings.HasPrefix(n, "tgadmin-")) && strings.HasSuffix(n, ".db") {
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	for len(names) > keep {
-		_ = os.Remove(filepath.Join(dir, names[0]))
-		names = names[1:]
-	}
 }
 
 func (s *Server) handleGetQuotaReset(w http.ResponseWriter, r *http.Request) {

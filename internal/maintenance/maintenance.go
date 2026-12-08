@@ -4,12 +4,9 @@ package maintenance
 import (
 	"context"
 	"log"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
+	"github.com/staff-rf154/telemt-ui/internal/backups"
 	"github.com/staff-rf154/telemt-ui/internal/store"
 	"github.com/staff-rf154/telemt-ui/internal/telemtclient"
 )
@@ -69,12 +66,6 @@ func (r *Runner) maybeBackup(ctx context.Context) {
 	if keep <= 0 {
 		keep = 7
 	}
-	if err := os.MkdirAll(r.backupDir, 0o750); err != nil {
-		r.log.Printf("maintenance: backup dir: %v", err)
-		return
-	}
-	name := "telemt-ui-" + now.Format("20060102-150405") + ".db"
-	dest := filepath.Join(r.backupDir, name)
 	interval := time.Duration(schedule.IntervalSecs) * time.Second
 	if interval <= 0 {
 		interval = 24 * time.Hour
@@ -84,44 +75,23 @@ func (r *Runner) maybeBackup(ctx context.Context) {
 		LastStartedAt: &now, LastFinishedAt: status.LastFinishedAt, LastStatus: "running",
 		LastPath: status.LastPath, NextRunAt: &next,
 	})
-	if err := r.store.Backup(ctx, dest); err != nil {
+	dest, err := backups.Create(ctx, r.store, r.backupDir, now)
+	if err != nil {
 		finished := time.Now().UTC()
 		r.log.Printf("maintenance: backup: %v", err)
 		_ = r.store.SetBackupStatus(ctx, store.BackupStatus{
 			LastStartedAt: &now, LastFinishedAt: &finished, LastStatus: "error",
-			LastPath: dest, LastError: err.Error(), NextRunAt: &next,
+			LastPath: status.LastPath, LastError: err.Error(), NextRunAt: &next,
 		})
 		return
 	}
 	finished := time.Now().UTC()
-	prune(r.backupDir, keep)
+	backups.Prune(r.backupDir, keep)
 	_ = r.store.SetBackupStatus(ctx, store.BackupStatus{
 		LastStartedAt: &now, LastFinishedAt: &finished, LastStatus: "ok",
 		LastPath: dest, NextRunAt: &next,
 	})
 	r.log.Printf("maintenance: backup written to %s", dest)
-}
-
-func prune(dir string, keep int) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		n := e.Name()
-		if (strings.HasPrefix(n, "telemt-ui-") || strings.HasPrefix(n, "tgadmin-")) && strings.HasSuffix(n, ".db") {
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	for len(names) > keep {
-		_ = os.Remove(filepath.Join(dir, names[0]))
-		names = names[1:]
-	}
 }
 
 func (r *Runner) maybeResetQuota(ctx context.Context) {

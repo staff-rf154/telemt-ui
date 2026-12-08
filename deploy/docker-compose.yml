@@ -58,6 +58,7 @@ services:
       - "${TELEMT_UI_PORT:-8080}:8080"
     volumes:
       - ./data:/var/lib/telemt-ui:rw
+      - ./telemt/backup:/var/lib/telemt-ui/backups:rw
       - ./telemt:/etc/telemt:rw
       - /var/run/docker.sock:/var/run/docker.sock
     env_file:
@@ -65,6 +66,7 @@ services:
         required: false
     environment:
       - TELEMT_UI_DB_PATH=/var/lib/telemt-ui/telemt-ui.db
+      - TELEMT_UI_BACKUP_DIR=/var/lib/telemt-ui/backups
       - TELEMT_UI_LISTEN=:8080
       - TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml
     tmpfs:

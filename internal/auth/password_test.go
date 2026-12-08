@@ -24,8 +24,11 @@ func TestHashAndVerify(t *testing.T) {
 }
 
 func TestShortPasswordRejected(t *testing.T) {
-	if _, err := HashPassword("short"); err == nil {
+	if _, err := HashPassword("abcd"); err == nil {
 		t.Fatal("expected error for short password")
+	}
+	if _, err := HashPassword("abcde"); err != nil {
+		t.Fatalf("expected 5-character password to be accepted: %v", err)
 	}
 }
 

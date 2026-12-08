@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	MinPasswordLen = 12
+	MinPasswordLen = 5
 
 	argonMemory      = 64 * 1024
 	argonIterations  = 3

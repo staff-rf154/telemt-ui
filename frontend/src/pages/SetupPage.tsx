@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Alert, Button, Card, Text, TextInput } from '@gravity-ui/uikit';
 import { useAuth } from '../auth/AuthContext';
+import { Field } from '../components/Field';
 import { notifySuccess } from '../lib/toaster';
 
 export function SetupPage() {
@@ -51,24 +52,36 @@ export function SetupPage() {
           </Text>
         </div>
         <form className="form" onSubmit={submit}>
-          <TextInput size="l" label="Имя пользователя" value={username} onUpdate={setUsername} autoComplete="username" />
-          <TextInput
-            size="l"
-            type="password"
-            label="Пароль"
-            note="Минимум 12 символов. Используйте менеджер паролей."
-            value={password}
-            onUpdate={setPassword}
-            autoComplete="new-password"
-          />
-          <TextInput
-            size="l"
-            type="password"
-            label="Повторите пароль"
-            value={confirm}
-            onUpdate={setConfirm}
-            autoComplete="new-password"
-          />
+          <Field label="Имя пользователя" htmlFor="setup-username">
+            <TextInput
+              id="setup-username"
+              size="l"
+              value={username}
+              onUpdate={setUsername}
+              autoComplete="username"
+            />
+          </Field>
+          <Field label="Пароль" htmlFor="setup-password">
+            <TextInput
+              id="setup-password"
+              size="l"
+              type="password"
+              note="Минимум 5 символов."
+              value={password}
+              onUpdate={setPassword}
+              autoComplete="new-password"
+            />
+          </Field>
+          <Field label="Повторите пароль" htmlFor="setup-confirm">
+            <TextInput
+              id="setup-confirm"
+              size="l"
+              type="password"
+              value={confirm}
+              onUpdate={setConfirm}
+              autoComplete="new-password"
+            />
+          </Field>
           {error && <Alert theme="danger" message={error} />}
           <Button type="submit" view="action" size="l" loading={loading} width="max">
             Создать администратора

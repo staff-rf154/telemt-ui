@@ -283,12 +283,26 @@ def hook():
 
 | Метод | Путь | Тело / ответ |
 | --- | --- | --- |
-| GET | `/api/backups` | `{schedule, status, quota_reset}` |
+| GET | `/api/backups` | `{schedule, status, quota_reset, files: [{name, size, modified_at}]}` |
 | PUT | `/api/backups` | `{enabled, interval_secs, keep}` |
 | POST | `/api/backups/run` | `{ok, path, finished_at}` |
+| GET | `/api/backups/download?name=...` | файл `.db` как attachment |
+| POST | `/api/backups/restore` | `{name}` → `{ok, restart_required}` |
+| POST | `/api/backups/upload` | multipart, поле `file` → `{ok, restart_required, path}` |
 | GET | `/api/quota/reset` | `{Enabled, IntervalSecs, UpdatedAt}` |
 | PUT | `/api/quota/reset` | `{enabled, interval_secs}` |
 | POST | `/api/quota/reset/run` | `{results: [{id, username, ok, error?}]}` |
+
+Восстановление проверяет файл через `PRAGMA integrity_check` и номер
+схемы, затем перезапускает web. Текущая база сохраняется рядом как
+`<DBPath>.pre-restore-<время>`; при старте бэкап подменяет файл БД.
+
+Каждая копия хранится в отдельном каталоге `<метка>/<файл>.db`. Поле
+`name` в списке, скачивании и восстановлении — путь относительно
+каталога бэкапов (например `telemt-ui-20261207-092240/telemt-ui-20261207-092240.db`).
+Старые `.db` из корня каталога при старте переносятся в одноимённые
+каталоги. Лимит `keep` удаляет старейшие копии целиком, вместе с их
+каталогами.
 
 ## Прочее
 

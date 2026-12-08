@@ -34,6 +34,7 @@ type Options struct {
 	Webhooks  *webhook.Dispatcher
 	Metrics   *metrics.Metrics
 	Version   string
+	Restart   func()
 }
 
 // Server serves the REST API.
@@ -50,6 +51,7 @@ type Server struct {
 	webhooks  *webhook.Dispatcher
 	metrics   *metrics.Metrics
 	version   string
+	restart   func()
 
 	allowed []netip.Prefix
 	trusted []netip.Prefix
@@ -76,6 +78,7 @@ func New(opts Options) *Server {
 		webhooks:  opts.Webhooks,
 		metrics:   opts.Metrics,
 		version:   opts.Version,
+		restart:   opts.Restart,
 	}
 	if s.log == nil {
 		s.log = log.Default()
@@ -179,6 +182,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/backups", s.requireAdmin(s.handleGetBackups))
 	mux.Handle("PUT /api/backups", s.requireAdmin(s.handleSetBackups))
 	mux.Handle("POST /api/backups/run", s.requireAdmin(s.handleRunBackup))
+	mux.Handle("GET /api/backups/download", s.requireAdmin(s.handleDownloadBackup))
+	mux.Handle("POST /api/backups/restore", s.requireAdmin(s.handleRestoreBackup))
+	mux.Handle("POST /api/backups/upload", s.requireAdmin(s.handleUploadBackup))
 	mux.Handle("GET /api/quota/reset", s.requireAdmin(s.handleGetQuotaReset))
 	mux.Handle("PUT /api/quota/reset", s.requireAdmin(s.handleSetQuotaReset))
 	mux.Handle("POST /api/quota/reset/run", s.requireAdmin(s.handleRunQuotaReset))

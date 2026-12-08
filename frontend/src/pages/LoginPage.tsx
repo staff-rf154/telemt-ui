@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Button, Card, Text, TextInput } from '@gravity-ui/uikit';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
+import { Field } from '../components/Field';
 import { notifySuccess } from '../lib/toaster';
 
 export function LoginPage() {
@@ -56,32 +57,38 @@ export function LoginPage() {
           </Text>
         </div>
         <form className="form" onSubmit={submit}>
-          <TextInput
-            size="l"
-            label="Имя пользователя"
-            value={username}
-            onUpdate={setUsername}
-            autoComplete="username"
-            autoFocus
-          />
-          <TextInput
-            size="l"
-            type="password"
-            label="Пароль"
-            value={password}
-            onUpdate={setPassword}
-            autoComplete="current-password"
-          />
-          {needsTotp && (
+          <Field label="Имя пользователя" htmlFor="login-username">
             <TextInput
+              id="login-username"
               size="l"
-              label="Код 2FA"
-              note="Шесть цифр из приложения-аутентификатора или резервный код"
-              value={totpCode}
-              onUpdate={setTotpCode}
-              autoComplete="one-time-code"
+              value={username}
+              onUpdate={setUsername}
+              autoComplete="username"
               autoFocus
             />
+          </Field>
+          <Field label="Пароль" htmlFor="login-password">
+            <TextInput
+              id="login-password"
+              size="l"
+              type="password"
+              value={password}
+              onUpdate={setPassword}
+              autoComplete="current-password"
+            />
+          </Field>
+          {needsTotp && (
+            <Field label="Код 2FA" htmlFor="login-totp">
+              <TextInput
+                id="login-totp"
+                size="l"
+                note="Шесть цифр из приложения-аутентификатора или резервный код"
+                value={totpCode}
+                onUpdate={setTotpCode}
+                autoComplete="one-time-code"
+                autoFocus
+              />
+            </Field>
           )}
           {error && <Alert theme="danger" message={error} />}
           <Button type="submit" view="action" size="l" loading={loading} width="max">

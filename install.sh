@@ -15,12 +15,16 @@ NON_INTERACTIVE=0
 FORCE=0
 NO_START=0
 
+# Должно совпадать с auth.MinPasswordLen в internal/auth/password.go.
+MIN_PASSWORD_LEN=5
+
 usage() {
   cat <<'EOF'
 Использование: ./install.sh [--non-interactive] [--force] [--no-start]
 
   --non-interactive  не задавать вопросы, брать значения из env/дефолтов
-  --force            перегенерировать секреты и telemt.toml
+  --force            перегенерировать telemt.toml и selfsigned-сертификат
+                     (секреты и рабочие ключи сохраняются)
   --no-start         подготовить файлы, но не запускать контейнеры
   -h, --help         показать эту справку
 
@@ -88,6 +92,24 @@ sh_quote() {
   printf '"%s"' "$s"
 }
 
+# Read an active "key = \"value\"" from a TOML section (first match).
+toml_section_value() {
+  local file="$1" section="$2" key="$3"
+  [ -f "$file" ] || return 0
+  awk -v section="$section" -v key="$key" '
+    /^[ \t]*\[/ { in_section = ($0 == section); next }
+    in_section && $0 ~ ("^[ \t]*" key "[ \t]*=") {
+      v = $0
+      sub(/^[^=]*=[ \t]*/, "", v)
+      sub(/[ \t]+#.*$/, "", v)
+      gsub(/^"/, "", v)
+      gsub(/"$/, "", v)
+      print v
+      exit
+    }
+  ' "$file"
+}
+
 set_env_value() {
   local file="$1" key="$2" value="$3" tmp line found=0
   [ -f "$file" ] || return 0
@@ -151,7 +173,16 @@ LINK_HOST="$(ask TELEMT_PUBLIC_HOST 'Адрес для ссылок (домен 
 LINK_PORT="$(ask TELEMT_PUBLIC_PORT 'Порт для ссылок' '443')"
 TELEMT_API_URL="$(ask TELEMT_API_URL 'Адрес Control API telemt' 'http://telemt:9091')"
 TELEMT_UI_ALLOWED_CIDRS="$(ask TELEMT_UI_ALLOWED_CIDRS 'Разрешённые сети для UI' '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')"
-TLS_MODE="$(ask TELEMT_UI_TLS_MODE 'TLS (none|selfsigned|custom)' 'none')"
+# Режим TLS сохраняется в .env; для старых установок определяем его по путям.
+DEFAULT_TLS_MODE="$(current TELEMT_UI_TLS_MODE)"
+if [ -z "$DEFAULT_TLS_MODE" ]; then
+  case "$(current TELEMT_UI_TLS_CERT)" in
+    "") DEFAULT_TLS_MODE=none ;;
+    *custom-cert*) DEFAULT_TLS_MODE=custom ;;
+    *) DEFAULT_TLS_MODE=selfsigned ;;
+  esac
+fi
+TLS_MODE="$(ask TELEMT_UI_TLS_MODE 'TLS (none|selfsigned|custom)' "$DEFAULT_TLS_MODE")"
 TLS_DOMAIN="$(ask TELEMT_TLS_DOMAIN 'Домен маскировки Fake-TLS' 'petrovich.ru')"
 
 case "$LINK_PORT" in
@@ -167,21 +198,47 @@ esac
 
 gen_secret() { openssl rand -base64 32 | tr -d '\n'; }
 
-if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_UI_SECRET_KEY)" ]; then
+# Working keys from an existing telemt.toml are authoritative: keep them so a
+# reinstall/--force does not break the running proxy or Control API auth.
+EXISTING_AUTH=""
+EXISTING_DEFAULT=""
+if [ -s "$TELEMT_CONFIG" ]; then
+  EXISTING_AUTH="$(toml_section_value "$TELEMT_CONFIG" "[server.api]" "auth_header")"
+  EXISTING_DEFAULT="$(toml_section_value "$TELEMT_CONFIG" "[access.users]" "default")"
+  if [ "$EXISTING_AUTH" = "..." ]; then EXISTING_AUTH=""; fi
+  if [ "$EXISTING_DEFAULT" = "..." ]; then EXISTING_DEFAULT=""; fi
+fi
+
+TELEMT_UI_SECRET_KEY="$(current TELEMT_UI_SECRET_KEY)"
+if [ -z "$TELEMT_UI_SECRET_KEY" ]; then
   TELEMT_UI_SECRET_KEY="$(gen_secret)"
 fi
-if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_UI_TOTP_KEY)" ]; then
+TELEMT_UI_TOTP_KEY="$(current TELEMT_UI_TOTP_KEY)"
+if [ -z "$TELEMT_UI_TOTP_KEY" ]; then
   TELEMT_UI_TOTP_KEY="$(gen_secret)"
 fi
-if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_API_TOKEN)" ]; then
-  TELEMT_API_TOKEN="$(gen_secret)"
+
+if [ -n "$EXISTING_AUTH" ]; then
+  TELEMT_API_TOKEN="$EXISTING_AUTH"
+else
+  TELEMT_API_TOKEN="$(current TELEMT_API_TOKEN)"
+  if [ -z "$TELEMT_API_TOKEN" ]; then
+    TELEMT_API_TOKEN="$(gen_secret)"
+  fi
 fi
-if [ "$FORCE" -eq 1 ] || [ -z "$(current TELEMT_DEFAULT_USER_SECRET)" ]; then
-  TELEMT_DEFAULT_USER_SECRET="$(openssl rand -hex 16)"
+if [ -n "$EXISTING_DEFAULT" ]; then
+  TELEMT_DEFAULT_USER_SECRET="$EXISTING_DEFAULT"
+else
+  TELEMT_DEFAULT_USER_SECRET="$(current TELEMT_DEFAULT_USER_SECRET)"
+  if [ -z "$TELEMT_DEFAULT_USER_SECRET" ]; then
+    TELEMT_DEFAULT_USER_SECRET="$(openssl rand -hex 16)"
+  fi
 fi
 
 TELEMT_UI_TLS_CERT=""
 TELEMT_UI_TLS_KEY=""
+src_cert=""
+src_key=""
 case "$TLS_MODE" in
   none)
     ;;
@@ -191,9 +248,15 @@ case "$TLS_MODE" in
     key="$DEPLOY_DIR/data/tls/key.pem"
     if [ "$FORCE" -eq 1 ] || [ ! -s "$cert" ] || [ ! -s "$key" ]; then
       log "Генерация самоподписанного сертификата"
+      san="DNS:${LINK_HOST:-localhost}"
+      case "${LINK_HOST:-}" in
+        *[!0-9.]*) ;;
+        [0-9]*.[0-9]*.[0-9]*.[0-9]*) san="IP:${LINK_HOST}" ;;
+      esac
       openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 \
         -keyout "$key" -out "$cert" \
-        -subj "/CN=${LINK_HOST:-localhost}" >/dev/null 2>&1
+        -subj "/CN=${LINK_HOST:-localhost}" \
+        -addext "subjectAltName=${san}" >/dev/null 2>&1
     fi
     TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/cert.pem"
     TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/key.pem"
@@ -201,12 +264,20 @@ case "$TLS_MODE" in
   custom)
     src_cert="$(ask TELEMT_UI_TLS_CERT_SRC 'Путь к сертификату (PEM)' '')"
     src_key="$(ask TELEMT_UI_TLS_KEY_SRC 'Путь к ключу (PEM)' '')"
-    [ -r "$src_cert" ] || die "не читается сертификат: $src_cert"
-    [ -r "$src_key" ] || die "не читается ключ: $src_key"
-    mkdir -p "$DEPLOY_DIR/data/tls"
-    cp -f "$src_cert" "$DEPLOY_DIR/data/tls/custom-cert.pem"
-    cp -f "$src_key" "$DEPLOY_DIR/data/tls/custom-key.pem"
-    chmod 600 "$DEPLOY_DIR/data/tls/custom-key.pem"
+    copied_cert="$DEPLOY_DIR/data/tls/custom-cert.pem"
+    copied_key="$DEPLOY_DIR/data/tls/custom-key.pem"
+    if [ -r "$src_cert" ] && [ -r "$src_key" ]; then
+      mkdir -p "$DEPLOY_DIR/data/tls"
+      cp -f "$src_cert" "$copied_cert"
+      cp -f "$src_key" "$copied_key"
+      chmod 600 "$copied_key"
+    elif [ -s "$copied_cert" ] && [ -s "$copied_key" ]; then
+      log "Источники недоступны — используются ранее скопированные сертификаты"
+      src_cert=""
+      src_key=""
+    else
+      die "не читаются сертификат/ключ: ${src_cert:-<не задан>} / ${src_key:-<не задан>}"
+    fi
     TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/custom-cert.pem"
     TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/custom-key.pem"
     ;;
@@ -229,43 +300,50 @@ CONTAINER_NAME="$(current TELEMT_CONTAINER_NAME)"; [ -n "$CONTAINER_NAME" ] || C
 RESTART_MODE="$(current TELEMT_RESTART_MODE)"; [ -n "$RESTART_MODE" ] || RESTART_MODE=docker
 VERSION="$(current TELEMT_UI_VERSION)"; [ -n "$VERSION" ] || VERSION=dev
 ADMIN_PASSWORD="$(current TELEMT_UI_ADMIN_PASSWORD)"
+TRUSTED_PROXIES="$(current TELEMT_UI_TRUSTED_PROXIES)"
+GEOIP_CITY="$(current TELEMT_UI_GEOIP_CITY)"
+GEOIP_ASN="$(current TELEMT_UI_GEOIP_ASN)"
 umask 077
 cat >"$ENV_FILE.tmp" <<EOF
 # Сгенерировано install.sh $(date -u +%Y-%m-%dT%H:%M:%SZ)
-TELEMT_UI_LISTEN=:8080
+TELEMT_UI_LISTEN=$(sh_quote ":8080")
 TELEMT_UI_PORT=8080
-TELEMT_UI_BASE_URL=$TELEMT_UI_BASE_URL
-TELEMT_UI_ALLOWED_CIDRS=$TELEMT_UI_ALLOWED_CIDRS
-TELEMT_UI_TRUSTED_PROXIES=$(current TELEMT_UI_TRUSTED_PROXIES)
-TELEMT_UI_LOG_LEVEL=$LOG_LEVEL
-TELEMT_UI_DB_PATH=/var/lib/telemt-ui/telemt-ui.db
+TELEMT_UI_BASE_URL=$(sh_quote "$TELEMT_UI_BASE_URL")
+TELEMT_UI_ALLOWED_CIDRS=$(sh_quote "$TELEMT_UI_ALLOWED_CIDRS")
+TELEMT_UI_TRUSTED_PROXIES=$(sh_quote "$TRUSTED_PROXIES")
+TELEMT_UI_LOG_LEVEL=$(sh_quote "$LOG_LEVEL")
+TELEMT_UI_DB_PATH=$(sh_quote "/var/lib/telemt-ui/telemt-ui.db")
+TELEMT_UI_BACKUP_DIR=$(sh_quote "/var/lib/telemt-ui/backups")
 TELEMT_UI_ADMIN_PASSWORD=$(sh_quote "$ADMIN_PASSWORD")
-TELEMT_UI_SECRET_KEY=$TELEMT_UI_SECRET_KEY
-TELEMT_UI_TOTP_KEY=$TELEMT_UI_TOTP_KEY
-TELEMT_UI_TLS_CERT=$TELEMT_UI_TLS_CERT
-TELEMT_UI_TLS_KEY=$TELEMT_UI_TLS_KEY
-TELEMT_UI_COLLECT_INTERVAL=$COLLECT_INTERVAL
-TELEMT_UI_RETENTION=$RETENTION
-TELEMT_UI_GEOIP_CITY=$(current TELEMT_UI_GEOIP_CITY)
-TELEMT_UI_GEOIP_ASN=$(current TELEMT_UI_GEOIP_ASN)
-TELEMT_API_URL=$TELEMT_API_URL
-TELEMT_API_TOKEN=$TELEMT_API_TOKEN
-TELEMT_DEFAULT_USER_SECRET=$TELEMT_DEFAULT_USER_SECRET
-TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml
-TELEMT_CONTAINER_NAME=$CONTAINER_NAME
-TELEMT_RESTART_MODE=$RESTART_MODE
-TELEMT_PUBLIC_HOST=$LINK_HOST
+TELEMT_UI_SECRET_KEY=$(sh_quote "$TELEMT_UI_SECRET_KEY")
+TELEMT_UI_TOTP_KEY=$(sh_quote "$TELEMT_UI_TOTP_KEY")
+TELEMT_UI_TLS_MODE=$(sh_quote "$TLS_MODE")
+TELEMT_UI_TLS_CERT=$(sh_quote "$TELEMT_UI_TLS_CERT")
+TELEMT_UI_TLS_KEY=$(sh_quote "$TELEMT_UI_TLS_KEY")
+TELEMT_UI_TLS_CERT_SRC=$(sh_quote "$src_cert")
+TELEMT_UI_TLS_KEY_SRC=$(sh_quote "$src_key")
+TELEMT_UI_COLLECT_INTERVAL=$(sh_quote "$COLLECT_INTERVAL")
+TELEMT_UI_RETENTION=$(sh_quote "$RETENTION")
+TELEMT_UI_GEOIP_CITY=$(sh_quote "$GEOIP_CITY")
+TELEMT_UI_GEOIP_ASN=$(sh_quote "$GEOIP_ASN")
+TELEMT_API_URL=$(sh_quote "$TELEMT_API_URL")
+TELEMT_API_TOKEN=$(sh_quote "$TELEMT_API_TOKEN")
+TELEMT_DEFAULT_USER_SECRET=$(sh_quote "$TELEMT_DEFAULT_USER_SECRET")
+TELEMT_CONFIG_PATH=$(sh_quote "/etc/telemt/telemt.toml")
+TELEMT_CONTAINER_NAME=$(sh_quote "$CONTAINER_NAME")
+TELEMT_RESTART_MODE=$(sh_quote "$RESTART_MODE")
+TELEMT_PUBLIC_HOST=$(sh_quote "$LINK_HOST")
 TELEMT_PUBLIC_PORT=$LINK_PORT
-TELEMT_TLS_DOMAIN=$TLS_DOMAIN
+TELEMT_TLS_DOMAIN=$(sh_quote "$TLS_DOMAIN")
 TELEMT_UI_UID=$TELEMT_UI_UID
 TELEMT_UI_GID=$TELEMT_UI_GID
 DOCKER_GID=$DOCKER_GID
-TELEMT_UI_VERSION=$VERSION
+TELEMT_UI_VERSION=$(sh_quote "$VERSION")
 EOF
 mv "$ENV_FILE.tmp" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
-if [ "$FORCE" -eq 1 ] || [ ! -s "$PROXY_SECRET" ]; then
+if [ ! -s "$PROXY_SECRET" ]; then
   if command -v curl >/dev/null 2>&1; then
     log "Загрузка proxy-secret из Telegram"
     if curl -fsS --max-time 15 https://core.telegram.org/getProxySecret -o "$PROXY_SECRET.tmp"; then
@@ -277,36 +355,58 @@ if [ "$FORCE" -eq 1 ] || [ ! -s "$PROXY_SECRET" ]; then
   fi
 fi
 
+if [ ! -r "$TELEMT_TEMPLATE" ]; then
+  die "не найден шаблон telemt: $TELEMT_TEMPLATE"
+fi
 if [ "$FORCE" -eq 1 ] || [ ! -s "$TELEMT_CONFIG" ]; then
   log "Генерация $TELEMT_CONFIG"
-  tmp="$(mktemp)"
-  sed -e "s|__API_TOKEN__|${TELEMT_API_TOKEN}|g" \
-      -e "s|__DEFAULT_USER_SECRET__|${TELEMT_DEFAULT_USER_SECRET}|g" \
-      -e "s|__TLS_DOMAIN__|${TLS_DOMAIN}|g" \
-      "$TELEMT_TEMPLATE" >"$tmp"
-  if [ -n "$LINK_HOST" ]; then
-    sed -i "s|# __PUBLIC_HOST_LINE__|public_host = \"${LINK_HOST}\"|" "$tmp"
-  fi
-  if [ -n "$LINK_PORT" ]; then
-    sed -i "s|# __PUBLIC_PORT_LINE__|public_port = ${LINK_PORT}|" "$tmp"
-  fi
-  mv "$tmp" "$TELEMT_CONFIG"
+  cp -f "$TELEMT_TEMPLATE" "$TELEMT_CONFIG"
   chmod 640 "$TELEMT_CONFIG"
 fi
 
+# Set/ensure a key inside a TOML section.
+#   mode=force  — always overwrite (or append if missing)
+#   mode=ensure — overwrite only empty/placeholder values, keep working ones
 sync_telemt_toml() {
-  local file="$1" section="$2" key="$3" value="$4"
+  local file="$1" section="$2" key="$3" value="$4" mode="${5:-force}"
   [ -f "$file" ] || return 0
   [ -n "$value" ] || return 0
   local tmp
   tmp="$(mktemp)"
-  awk -v section="$section" -v key="$key" -v value="$value" '
-    /^\[/ { in_section = ($0 == section) }
-    in_section && $0 ~ ("^" key "[[:space:]]*=") {
-      print key " = " value
+  awk -v section="$section" -v key="$key" -v value="$value" -v mode="$mode" '
+    function is_placeholder(v,   s) {
+      s = v
+      gsub(/^[ \t"]+/, "", s)
+      gsub(/[ \t"]+$/, "", s)
+      return (s == "" || s == "..." || s == "__API_TOKEN__" || s == "__DEFAULT_USER_SECRET__")
+    }
+    BEGIN { in_section = 0; header_seen = 0; found = 0 }
+    /^[ \t]*\[/ {
+      if (in_section && !found) { print key " = " value; found = 1 }
+      in_section = ($0 == section)
+      if (in_section) header_seen = 1
+      print
       next
     }
-    { print }
+    {
+      if (in_section && $0 ~ ("^[ \t]*" key "[ \t]*=")) {
+        found = 1
+        if (mode == "force") {
+          print key " = " value
+        } else {
+          cur = $0
+          sub(/^[^=]*=[ \t]*/, "", cur)
+          sub(/[ \t]+#.*$/, "", cur)
+          if (is_placeholder(cur)) { print key " = " value } else { print }
+        }
+        next
+      }
+      print
+    }
+    END {
+      if (in_section && !found) { print key " = " value; found = 1 }
+      if (!header_seen) { print ""; print section; print key " = " value }
+    }
   ' "$file" >"$tmp"
   mv "$tmp" "$file"
 }
@@ -314,21 +414,27 @@ sync_telemt_toml() {
 if [ -s "$TELEMT_CONFIG" ]; then
   log "Синхронизация $TELEMT_CONFIG с .env"
   if [ -n "$LINK_HOST" ]; then
-    sync_telemt_toml "$TELEMT_CONFIG" "[general.links]" "public_host" "\"$LINK_HOST\""
+    sync_telemt_toml "$TELEMT_CONFIG" "[general.links]" "public_host" "\"$LINK_HOST\"" force
   fi
   if [ -n "$LINK_PORT" ]; then
-    sync_telemt_toml "$TELEMT_CONFIG" "[general.links]" "public_port" "$LINK_PORT"
+    sync_telemt_toml "$TELEMT_CONFIG" "[general.links]" "public_port" "$LINK_PORT" force
   fi
   if [ -n "$TLS_DOMAIN" ]; then
-    sync_telemt_toml "$TELEMT_CONFIG" "[censorship]" "tls_domain" "\"$TLS_DOMAIN\""
+    sync_telemt_toml "$TELEMT_CONFIG" "[censorship]" "tls_domain" "\"$TLS_DOMAIN\"" force
+  fi
+  if [ -n "$TELEMT_API_TOKEN" ]; then
+    sync_telemt_toml "$TELEMT_CONFIG" "[server.api]" "auth_header" "\"$TELEMT_API_TOKEN\"" ensure
+  fi
+  if [ -n "$TELEMT_DEFAULT_USER_SECRET" ]; then
+    sync_telemt_toml "$TELEMT_CONFIG" "[access.users]" "default" "\"$TELEMT_DEFAULT_USER_SECRET\"" ensure
   fi
 fi
 
-mkdir -p "$DEPLOY_DIR/data" "$TELEMT_DIR/tlsfront"
+mkdir -p "$DEPLOY_DIR/data" "$TELEMT_DIR/tlsfront" "$TELEMT_DIR/backup"
 if [ "$(id -u)" -eq 0 ]; then
   chown -R "$TELEMT_UI_UID:$TELEMT_UI_GID" "$DEPLOY_DIR/data" "$TELEMT_DIR"
 fi
-chmod 750 "$DEPLOY_DIR/data" "$TELEMT_DIR"
+chmod 750 "$DEPLOY_DIR/data" "$TELEMT_DIR" "$TELEMT_DIR/backup"
 
 if [ "$NO_START" -eq 1 ]; then
   log "Файлы подготовлены (--no-start). Запуск: docker compose -f deploy/docker-compose.yml up -d --build"
@@ -338,8 +444,19 @@ fi
 log "Запуск контейнеров"
 docker compose -f "$COMPOSE_FILE" up -d --build --remove-orphans
 
+log "Ожидание готовности telemt-ui"
+ready=0
+for _ in $(seq 1 60); do
+  if docker compose -f "$COMPOSE_FILE" exec -T telemt-ui /telemt-ui healthcheck >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+[ "$ready" -eq 1 ] || die "telemt-ui не отвечает; смотрите: docker compose -f deploy/docker-compose.yml logs telemt-ui"
+
 log "Проверка, есть ли пользователи UI"
-users="$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T telemt-ui user list 2>/dev/null || true)"
+users="$(docker compose -f "$COMPOSE_FILE" exec -T telemt-ui /telemt-ui user list 2>/dev/null || true)"
 if [ -z "$users" ]; then
   admin_pass=""
   if [ -n "$(current TELEMT_UI_ADMIN_PASSWORD)" ]; then
@@ -350,8 +467,8 @@ if [ -z "$users" ]; then
     while :; do
       first="$(read_secret 'Пароль admin')" || die "ввод пароля прерван"
       second="$(read_secret 'Повторите пароль admin')" || die "ввод пароля прерван"
-      if [ -z "$first" ]; then
-        log "Пароль не может быть пустым"
+      if [ "${#first}" -lt "$MIN_PASSWORD_LEN" ]; then
+        log "Пароль должен быть не короче $MIN_PASSWORD_LEN символов"
         continue
       fi
       if [ "$first" != "$second" ]; then
@@ -362,24 +479,16 @@ if [ -z "$users" ]; then
       break
     done
   fi
+  if [ "${#admin_pass}" -lt "$MIN_PASSWORD_LEN" ]; then
+    die "пароль admin должен быть не короче $MIN_PASSWORD_LEN символов"
+  fi
   printf '%s\n' "$admin_pass" |
-    docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T telemt-ui user add admin --role admin --password-stdin
+    docker compose -f "$COMPOSE_FILE" exec -T telemt-ui /telemt-ui user add admin --role admin --password-stdin
   set_env_value "$ENV_FILE" TELEMT_UI_ADMIN_PASSWORD "$admin_pass"
   log "Создан пользователь admin. Пароль сохранён в $ENV_FILE"
 else
   log "Пользователи уже существуют — admin не создаётся"
 fi
-
-log "Ожидание /healthz"
-healthy=0
-for _ in $(seq 1 30); do
-  if docker compose -f "$COMPOSE_FILE" exec -T telemt-ui /telemt-ui healthcheck >/dev/null 2>&1; then
-    healthy=1
-    break
-  fi
-  sleep 1
-done
-[ "$healthy" -eq 1 ] || die "healthz не отвечает; смотрите: docker compose -f deploy/docker-compose.yml logs telemt-ui"
 
 log "Готово"
 printf '\nUI:        %s\n' "$TELEMT_UI_BASE_URL"

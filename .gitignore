@@ -8,6 +8,7 @@
 # Local data
 /data/
 /deploy/data/
+/deploy/telemt/backup/
 /deploy/.env
 /deploy/telemt/telemt.toml
 /deploy/telemt/secret

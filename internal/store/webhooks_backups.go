@@ -275,13 +275,26 @@ func (s *Store) GetBackupSchedule(ctx context.Context) (BackupSchedule, error) {
 	return b, nil
 }
 
-// SetBackupSchedule updates the backup schedule.
+// SetBackupSchedule updates the backup schedule and reschedules the next run
+// so that interval changes take effect immediately.
 func (s *Store) SetBackupSchedule(ctx context.Context, b BackupSchedule) error {
-	now := time.Now().UTC().Unix()
+	now := time.Now().UTC()
+	var nextRun any
+	if b.Enabled {
+		interval := time.Duration(b.IntervalSecs) * time.Second
+		if interval <= 0 {
+			interval = 24 * time.Hour
+		}
+		nextRun = now.Add(interval).Unix()
+	}
 	return s.enqueue(ctx, prioHigh, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE backup_schedule SET enabled = ?, interval_secs = ?, keep = ?, updated_at = ? WHERE id = 1`,
-			boolInt(b.Enabled), b.IntervalSecs, b.Keep, now)
+			boolInt(b.Enabled), b.IntervalSecs, b.Keep, now.Unix()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`UPDATE backup_status SET next_run_at = ? WHERE id = 1`, nextRun)
 		return err
 	})
 }

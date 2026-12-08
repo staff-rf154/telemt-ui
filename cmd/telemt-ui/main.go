@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/staff-rf154/telemt-ui/internal/backups"
 	"github.com/staff-rf154/telemt-ui/internal/cli"
 	"github.com/staff-rf154/telemt-ui/internal/collector"
 	"github.com/staff-rf154/telemt-ui/internal/config"
@@ -120,6 +121,15 @@ func serve(logger *log.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if applied, err := store.ApplyPendingRestore(cfg.DBPath, logger.Printf); err != nil {
+		return fmt.Errorf("store restore: %w", err)
+	} else if applied {
+		logger.Printf("restore: database replaced from backup")
+	}
+	if err := backups.MigrateLegacy(cfg.BackupDir, logger.Printf); err != nil {
+		logger.Printf("backups: migrate legacy: %v", err)
+	}
+
 	st, err := store.Open(ctx, cfg.DBPath, store.Options{Logf: logger.Printf})
 	if err != nil {
 		return fmt.Errorf("store: %w", err)
@@ -166,10 +176,18 @@ func serve(logger *log.Logger) error {
 	hooks := webhook.New(st, secrets, m, logger)
 	coll := collector.New(st, telemtClient, geoResolver, m, logger, cfg.CollectInterval)
 
+	restartCh := make(chan struct{}, 1)
+
 	api := httpapi.New(httpapi.Options{
 		Config: cfg, Store: st, Logger: logger, Secrets: secrets, TOTPBox: totpBox,
 		Telemt: telemtClient, Container: ctl, Geo: geoResolver, Collector: coll,
 		Webhooks: hooks, Metrics: m, Version: version.Version,
+		Restart: func() {
+			select {
+			case restartCh <- struct{}{}:
+			default:
+			}
+		},
 	})
 
 	srv := web.New(cfg, st, logger, api.Handler(), m.Handler(st.Gatherer()))
@@ -190,6 +208,12 @@ func serve(logger *log.Logger) error {
 	select {
 	case err := <-runErr:
 		if err != nil {
+			logger.Printf("web: %v", err)
+		}
+	case <-restartCh:
+		logger.Printf("restore: restarting web")
+		stop()
+		if err := <-runErr; err != nil {
 			logger.Printf("web: %v", err)
 		}
 	case <-ctx.Done():

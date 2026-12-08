@@ -48,10 +48,14 @@ TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
 
 - `--non-interactive` — без вопросов, значения из env и значений по умолчанию;
 - `--no-start` — подготовить файлы, но не запускать контейнеры;
-- `--force` — перегенерировать секреты и `telemt.toml`;
+- `--force` — перегенерировать `telemt.toml` и selfsigned-сертификат
+  (секреты и рабочие ключи сохраняются);
 - `--help` — справка.
 
 Повторный запуск не перезаписывает секреты и `telemt.toml` без `--force`.
+Рабочие ключи (`server.api.auth_header` и `[access.users].default`) берутся
+из существующего `telemt.toml`, а `TELEMT_UI_SECRET_KEY`/`TELEMT_UI_TOTP_KEY`
+не перегенерируются, чтобы не сломать сессии, 2FA и доступ к Control API.
 
 Ручной запуск и обновление контейнеров:
 
@@ -138,7 +142,7 @@ install.sh            установщик
 
 ## Безопасность
 
-- Пароли — Argon2id, минимум 12 символов.
+- Пароли — Argon2id, минимум 5 символов.
 - Секреты — AES-GCM (ключи из env), не логируются.
 - `telemt-ui` (панель): non-root, `read_only`, `cap_drop: ALL`,
   `no-new-privileges`, tmpfs для `/tmp`; доступ к `docker.sock` только для

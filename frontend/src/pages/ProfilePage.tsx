@@ -198,7 +198,7 @@ function ChangePasswordCard() {
         <Field label="Текущий пароль">
           <TextInput value={current} onUpdate={setCurrent} type="password" />
         </Field>
-        <Field label="Новый пароль" error={fields.new_password} hint="Минимум 12 символов">
+        <Field label="Новый пароль" error={fields.new_password} hint="Минимум 5 символов">
           <TextInput value={next} onUpdate={setNext} type="password" />
         </Field>
         <Field label="Повторите новый пароль" error={fields.repeat}>

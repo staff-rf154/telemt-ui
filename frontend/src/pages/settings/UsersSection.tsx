@@ -210,7 +210,7 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
           <Field label="Имя пользователя" error={fields.username} hint="От 3 до 64 символов">
             <TextInput value={username} onUpdate={setUsername} autoFocus />
           </Field>
-          <Field label="Пароль" error={fields.password} hint="Минимум 12 символов">
+          <Field label="Пароль" error={fields.password} hint="Минимум 5 символов">
             <TextInput value={password} onUpdate={setPassword} type="password" />
           </Field>
           <Field label="Роль" error={fields.role}>
@@ -268,7 +268,7 @@ function ResetPasswordDialog({ user, onClose, onSaved }: { user: User; onClose: 
       <Dialog.Header caption={`Новый пароль для ${user.username}`} />
       <Dialog.Body>
         <div className="form">
-          <Field label="Пароль" error={fields.password} hint="Минимум 12 символов">
+          <Field label="Пароль" error={fields.password} hint="Минимум 5 символов">
             <TextInput value={password} onUpdate={setPassword} type="password" autoFocus />
           </Field>
           {error && <Alert theme="danger" message={error} />}

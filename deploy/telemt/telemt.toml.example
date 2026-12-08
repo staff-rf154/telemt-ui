@@ -209,7 +209,7 @@ upstream_unhealthy_fail_threshold = 5    # Порог неудач до unhealth
 # [general.links] — Публичные ссылки
 # ============================================================================
 [general.links]
-public_host = "exampte          # Публичный хост для tg:// ссылок
+public_host = "tmp.example.ru"          # Публичный хост для tg:// ссылок
 public_port = 443                        # Публичный порт
 show = "*"                               # Какие ссылки показывать ("*" = все)
 
@@ -369,7 +369,7 @@ me_one_timeout_ms = 1200                 # Таймаут ME (мс)
 # [censorship] — Маскировка / TLS-эмуляция
 # ============================================================================
 [censorship]
-tls_domain = "staff-rf.ru"               # Основной домен Fake-TLS (влияет на ee-ссылки!)
+tls_domain = "example.ru"               # Основной домен Fake-TLS (влияет на ee-ссылки!)
 tls_domains = []                         # Дополнительные домены
 unknown_sni_action = "drop"              # Действие при неизвестном SNI: drop | mask | accept | reject_handshake
 tls_fetch_scope = ""                     # Область fetch для TLS

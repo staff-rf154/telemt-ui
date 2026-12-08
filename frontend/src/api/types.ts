@@ -326,10 +326,17 @@ export interface QuotaResetSchedule {
   UpdatedAt: string;
 }
 
+export interface BackupFile {
+  name: string;
+  size: number;
+  modified_at: string;
+}
+
 export interface BackupsResponse {
   schedule: BackupSchedule;
   status: BackupStatus;
   quota_reset: QuotaResetSchedule;
+  files: BackupFile[];
 }
 
 export interface TelemtUser {

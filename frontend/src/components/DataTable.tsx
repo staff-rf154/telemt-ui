@@ -6,6 +6,7 @@ export type Column<T> = {
   render: (row: T) => ReactNode;
   className?: string;
   hideOnMobile?: boolean;
+  mobileLabel?: string;
   align?: 'left' | 'right' | 'center';
 };
 
@@ -50,6 +51,9 @@ export function DataTable<T>({ columns, rows, rowKey, empty, caption, loading }:
               {columns.map((column) => (
                 <td
                   key={column.key}
+                  data-label={
+                    column.mobileLabel ?? (typeof column.title === 'string' && column.title.trim() ? column.title : undefined)
+                  }
                   className={[column.align ? `align-${column.align}` : '', column.hideOnMobile ? 'hide-sm' : '', column.className ?? '']
                     .filter(Boolean)
                     .join(' ')}
