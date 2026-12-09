@@ -155,6 +155,7 @@ telemt. При отсутствии или недоступности API воз
 | GET | `/api/clients/{id}/traffic?days=30` | вход | `{totals, daily}` (ключи `BytesIn`, `BytesOut`, `Day`) |
 | GET | `/api/clients/{id}/audit` | вход | `{events, total}` |
 | POST | `/api/clients/bulk` | admin | `{ids[], action}`; action: `enable`, `disable`, `delete`, `reset_quota`, `rotate` |
+| POST | `/api/clients/import` | admin | импорт CSV/JSON, upsert по `username` |
 | GET | `/api/clients/export.csv` | admin | CSV с гео и лимитами |
 
 `Client`:
@@ -175,6 +176,39 @@ telemt. При отсутствии или недоступности API воз
 
 `traffic_today` — сумма `bytes_in + bytes_out` клиента за текущие сутки с 00:00
 по локальному времени сервера (из `traffic_daily`).
+
+### Импорт клиентов
+
+`POST /api/clients/import` принимает `multipart/form-data` с полем `file`,
+`text/csv` или `application/json`. Существующие `username` обновляются
+(upsert), остальные создаются; ошибки по строкам не прерывают импорт.
+
+CSV-формат совместим с `/api/clients/export.csv`: обязательна колонка
+`username`, читаются `secret`, `enabled`, `expires_at`, `note`, `ad_tag`,
+`max_tcp_conns`, `max_unique_ips`, `data_quota_bytes`, `rate_limit_up_bps`,
+`rate_limit_down_bps`; служебные колонки (`link`, `last_ip`, `country`,
+`operator`, `unique_ips`) игнорируются. Пустой `secret` сохраняет секрет
+существующего клиента, при создании — генерируется.
+
+JSON — массив клиентов или `{"clients": [...]}` с полями как у
+`POST /api/clients` (`username`, `secret`, `enabled`, `ad_tag`,
+`expires_at`, `note`, `limits`, `trusted`). Отсутствующие поля при
+обновлении сохраняют текущие значения.
+
+Ответ:
+
+```json
+{
+  "total": 3, "created": 2, "updated": 1, "failed": 0,
+  "results": [
+    { "row": 1, "username": "client_01", "status": "created" },
+    { "row": 2, "username": "client_02", "status": "updated" }
+  ]
+}
+```
+
+При наличии ошибок строка получает `"status": "failed"` и `error` с причиной.
+
 
 ## Аудит
 

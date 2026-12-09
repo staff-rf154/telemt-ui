@@ -91,6 +91,21 @@ export interface ClientListResponse {
   traffic_total: number;
 }
 
+export interface ClientImportRow {
+  row: number;
+  username?: string;
+  status: 'created' | 'updated' | 'failed';
+  error?: string;
+}
+
+export interface ClientImportResponse {
+  total: number;
+  created: number;
+  updated: number;
+  failed: number;
+  results: ClientImportRow[];
+}
+
 export interface ClientBody {
   username?: string;
   secret?: string;

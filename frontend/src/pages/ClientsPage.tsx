@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Checkbox, Select, TextInput } from '@gravity-ui/uikit';
-import { api, downloadFile } from '../api/client';
-import type { Client, ClientListResponse } from '../api/types';
+import { api, downloadFile, uploadFile } from '../api/client';
+import type { Client, ClientImportResponse, ClientListResponse } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader } from '../components/PageHeader';
 import { KpiTile } from '../components/KpiTile';
@@ -37,6 +37,8 @@ export function ClientsPage() {
   const { selected, toggle, toggleAll, clear } = useSelection<string>();
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [pendingLoading, setPendingLoading] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
 
   const params = new URLSearchParams();
   if (search) params.set('search', search);
@@ -62,6 +64,32 @@ export function ClientsPage() {
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['clients'] });
+  };
+
+  const importClients = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    try {
+      const result = await uploadFile<ClientImportResponse>('/api/clients/import', file);
+      const summary = `Создано: ${result.created}, обновлено: ${result.updated}, ошибок: ${result.failed}`;
+      if (result.failed > 0) {
+        const errors = result.results
+          .filter((item) => item.status === 'failed')
+          .slice(0, 3)
+          .map((item) => `${item.username || `строка ${item.row}`}: ${item.error ?? 'ошибка'}`)
+          .join('; ');
+        notifyError(`${summary}. ${errors}`);
+      } else {
+        notifySuccess(summary);
+      }
+      await invalidate();
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : 'Не удалось импортировать клиентов');
+    } finally {
+      setImporting(false);
+    }
   };
 
   const runAction = (action: PendingAction) => setPending(action);
@@ -208,6 +236,20 @@ export function ClientsPage() {
               <Button view="outlined" onClick={() => void downloadFile('/api/clients/export.csv')}>
                 Экспорт CSV
               </Button>
+            )}
+            {isAdmin && (
+              <>
+                <Button view="outlined" loading={importing} onClick={() => importInputRef.current?.click()}>
+                  Импорт
+                </Button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".csv,.json,text/csv,application/json"
+                  style={{ display: 'none' }}
+                  onChange={(event) => void importClients(event)}
+                />
+              </>
             )}
             {isAdmin && <CreateClientButton onCreated={() => void invalidate()} />}
           </div>

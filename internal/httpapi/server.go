@@ -155,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/clients", s.requireAuth(s.handleListClients))
 	mux.Handle("POST /api/clients", s.requireAdmin(s.handleCreateClient))
 	mux.Handle("GET /api/clients/export.csv", s.requireAdmin(s.handleExportClients))
+	mux.Handle("POST /api/clients/import", s.requireAdmin(s.handleImportClients))
 	mux.Handle("POST /api/clients/bulk", s.requireAdmin(s.handleBulkClients))
 	mux.Handle("GET /api/clients/{id}", s.requireAuth(s.handleGetClient))
 	mux.Handle("PUT /api/clients/{id}", s.requireAdmin(s.handleUpdateClient))
