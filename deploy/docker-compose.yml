@@ -55,7 +55,7 @@ services:
       telemt:
         condition: service_started
     ports:
-      - "${TELEMT_UI_PORT:-8080}:8080"
+      - "${TELEMT_UI_PORT:-8080}:${TELEMT_UI_CONTAINER_PORT:-8080}"
     volumes:
       - ./data:/var/lib/telemt-ui:rw
       - ./telemt/backup:/var/lib/telemt-ui/backups:rw
@@ -67,7 +67,7 @@ services:
     environment:
       - TELEMT_UI_DB_PATH=/var/lib/telemt-ui/telemt-ui.db
       - TELEMT_UI_BACKUP_DIR=/var/lib/telemt-ui/backups
-      - TELEMT_UI_LISTEN=:8080
+      - TELEMT_UI_LISTEN=:${TELEMT_UI_CONTAINER_PORT:-8080}
       - TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m

@@ -19,8 +19,9 @@ cd telemt-ui
 Установщик последовательно:
 
 1. проверяет зависимости;
-2. запрашивает внешний адрес панели, публичный хост и порт для ссылок `tg://`,
-   адрес Control API, разрешённые сети и режим TLS;
+2. запрашивает внешний адрес панели, порты публикации и контейнера, публичный
+   хост и порт для ссылок `tg://`, адрес Control API, разрешённые сети и режим
+   TLS;
 3. генерирует секреты и создаёт `deploy/.env` и `deploy/telemt/telemt.toml`;
 4. запускает контейнеры `telemt` и `telemt-ui`;
 5. создаёт администратора и сохраняет пароль в `deploy/.env`
@@ -39,7 +40,9 @@ TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
 ./install.sh --non-interactive
 ```
 
-Поддерживаемые переменные: `TELEMT_UI_BASE_URL`, `TELEMT_PUBLIC_HOST`,
+Поддерживаемые переменные: `TELEMT_UI_PORT` (порт публикации на хосте),
+`TELEMT_UI_CONTAINER_PORT` (порт приложения внутри контейнера),
+`TELEMT_UI_BASE_URL`, `TELEMT_PUBLIC_HOST`,
 `TELEMT_PUBLIC_PORT`, `TELEMT_API_URL`, `TELEMT_UI_ALLOWED_CIDRS`,
 `TELEMT_UI_TLS_MODE`, `TELEMT_UI_TLS_CERT_SRC`, `TELEMT_UI_TLS_KEY_SRC`,
 `TELEMT_UI_ADMIN_PASSWORD`.

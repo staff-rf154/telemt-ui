@@ -29,7 +29,8 @@ usage() {
   -h, --help         показать эту справку
 
 Переменные для --non-interactive:
-  TELEMT_UI_BASE_URL, TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_API_URL,
+  TELEMT_UI_PORT, TELEMT_UI_CONTAINER_PORT, TELEMT_UI_BASE_URL,
+  TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_API_URL,
   TELEMT_UI_ALLOWED_CIDRS, TELEMT_UI_TLS_MODE (none|selfsigned|custom),
   TELEMT_UI_TLS_CERT_SRC, TELEMT_UI_TLS_KEY_SRC, TELEMT_UI_ADMIN_PASSWORD.
 EOF
@@ -168,7 +169,13 @@ detect_host() {
 }
 
 log "Сбор параметров"
-TELEMT_UI_BASE_URL="$(ask TELEMT_UI_BASE_URL 'Внешний адрес UI' 'http://localhost:8080')"
+DEFAULT_CONTAINER_PORT="$(current TELEMT_UI_CONTAINER_PORT)"
+[ -n "$DEFAULT_CONTAINER_PORT" ] || DEFAULT_CONTAINER_PORT=8080
+CONTAINER_PORT="$(ask TELEMT_UI_CONTAINER_PORT 'Порт UI внутри контейнера' "$DEFAULT_CONTAINER_PORT")"
+DEFAULT_UI_PORT="$(current TELEMT_UI_PORT)"
+[ -n "$DEFAULT_UI_PORT" ] || DEFAULT_UI_PORT="$CONTAINER_PORT"
+UI_PORT="$(ask TELEMT_UI_PORT 'Порт UI на хосте (публикация)' "$DEFAULT_UI_PORT")"
+TELEMT_UI_BASE_URL="$(ask TELEMT_UI_BASE_URL 'Внешний адрес UI' "http://localhost:$UI_PORT")"
 LINK_HOST="$(ask TELEMT_PUBLIC_HOST 'Адрес для ссылок (домен или IP)' "$(detect_host)")"
 LINK_PORT="$(ask TELEMT_PUBLIC_PORT 'Порт для ссылок' '443')"
 TELEMT_API_URL="$(ask TELEMT_API_URL 'Адрес Control API telemt' 'http://telemt:9091')"
@@ -191,6 +198,16 @@ esac
 if [ "$LINK_PORT" -lt 1 ] || [ "$LINK_PORT" -gt 65535 ]; then
   die "TELEMT_PUBLIC_PORT вне диапазона 1..65535"
 fi
+for pair in "TELEMT_UI_PORT:$UI_PORT" "TELEMT_UI_CONTAINER_PORT:$CONTAINER_PORT"; do
+  name="${pair%%:*}"
+  value="${pair#*:}"
+  case "$value" in
+    ''|*[!0-9]*) die "$name должен быть числом" ;;
+  esac
+  if [ "$value" -lt 1 ] || [ "$value" -gt 65535 ]; then
+    die "$name вне диапазона 1..65535"
+  fi
+done
 case "$TLS_MODE" in
   none|selfsigned|custom) ;;
   *) die "TELEMT_UI_TLS_MODE должен быть none|selfsigned|custom" ;;
@@ -306,8 +323,9 @@ GEOIP_ASN="$(current TELEMT_UI_GEOIP_ASN)"
 umask 077
 cat >"$ENV_FILE.tmp" <<EOF
 # Сгенерировано install.sh $(date -u +%Y-%m-%dT%H:%M:%SZ)
-TELEMT_UI_LISTEN=$(sh_quote ":8080")
-TELEMT_UI_PORT=8080
+TELEMT_UI_LISTEN=$(sh_quote ":$CONTAINER_PORT")
+TELEMT_UI_PORT=$UI_PORT
+TELEMT_UI_CONTAINER_PORT=$CONTAINER_PORT
 TELEMT_UI_BASE_URL=$(sh_quote "$TELEMT_UI_BASE_URL")
 TELEMT_UI_ALLOWED_CIDRS=$(sh_quote "$TELEMT_UI_ALLOWED_CIDRS")
 TELEMT_UI_TRUSTED_PROXIES=$(sh_quote "$TRUSTED_PROXIES")
