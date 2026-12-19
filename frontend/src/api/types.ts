@@ -501,6 +501,18 @@ export interface GeoIPDatabaseStatus {
   size: number;
   updated_at?: string;
   database_type?: string;
+  source?: 'uploaded' | 'auto' | 'env' | 'bundled' | 'custom' | string;
+}
+
+export interface GeoIPUpdateStatus {
+  enabled: boolean;
+  interval_seconds: number;
+  source: string;
+  last_checked?: string;
+  last_success?: string;
+  last_error?: string;
+  city_version?: string;
+  asn_version?: string;
 }
 
 export interface GeoIPStatusResponse {
@@ -508,6 +520,7 @@ export interface GeoIPStatusResponse {
   build_time?: string;
   city: GeoIPDatabaseStatus;
   asn: GeoIPDatabaseStatus;
+  update?: GeoIPUpdateStatus;
 }
 
 export interface GeoIPUploadResponse {

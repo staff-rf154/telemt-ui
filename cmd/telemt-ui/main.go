@@ -182,8 +182,38 @@ func serve(logger *log.Logger) error {
 	} else {
 		ctl = container.New("", "")
 	}
-	geoCityPath, geoASNPath := geo.ResolvePaths(cfg.GeoIPDir, cfg.GeoIPCity, cfg.GeoIPASN)
+	resolveGeoPaths := func() (string, string) {
+		return geo.ResolvePaths(cfg.GeoIPDir, cfg.GeoIPCity, cfg.GeoIPASN, cfg.GeoIPBundledDir)
+	}
+	geoCityPath, geoASNPath := resolveGeoPaths()
+	logger.Printf("geoip: city=%s asn=%s", geoCityPath, geoASNPath)
 	geoResolver := geo.New(geoCityPath, geoASNPath, logger.Printf)
+	geoUpdater := geo.NewUpdater(
+		cfg.GeoIPUpdateURL, cfg.GeoIPUpdateFallbackURL, geo.AutoDir(cfg.GeoIPDir),
+		cfg.GeoIPUpdateInterval, logger.Printf,
+		func(_, _ string) error {
+			city, asn := resolveGeoPaths()
+			if err := geoResolver.Reload(city, asn); err != nil {
+				return err
+			}
+			if n, err := st.RefreshIPGeo(ctx, func(ip string) store.GeoInfo {
+				info := geoResolver.Lookup(ip)
+				return store.GeoInfo{
+					CountryCode: info.CountryCode,
+					CountryName: info.CountryName,
+					ASN:         info.ASN,
+					Operator:    info.Operator,
+					Latitude:    info.Latitude,
+					Longitude:   info.Longitude,
+				}
+			}); err != nil {
+				logger.Printf("geoip update: refresh history: %v", err)
+			} else if n > 0 {
+				logger.Printf("geoip update: enriched %d IPs", n)
+			}
+			return nil
+		},
+	)
 	m := metrics.New()
 	hooks := webhook.New(st, secrets, m, logger)
 	coll := collector.New(st, telemtClient, geoResolver, m, logger, cfg.CollectInterval)
@@ -193,8 +223,8 @@ func serve(logger *log.Logger) error {
 
 	api := httpapi.New(httpapi.Options{
 		Config: cfg, Store: st, Logger: logger, Secrets: secrets, TOTPBox: totpBox,
-		Telemt: telemtClient, Container: ctl, Geo: geoResolver, Collector: coll,
-		Webhooks: hooks, Metrics: m, Maintain: maint, Version: version.Version,
+		Telemt: telemtClient, Container: ctl, Geo: geoResolver, GeoUpdater: geoUpdater,
+		Collector: coll, Webhooks: hooks, Metrics: m, Maintain: maint, Version: version.Version,
 		Restart: func() {
 			select {
 			case restartCh <- struct{}{}:
@@ -207,6 +237,7 @@ func serve(logger *log.Logger) error {
 	go hooks.Start(ctx)
 	go coll.Start(ctx)
 	go maint.Start(ctx)
+	geoUpdater.Start(ctx)
 	go func() {
 		select {
 		case <-ctx.Done():

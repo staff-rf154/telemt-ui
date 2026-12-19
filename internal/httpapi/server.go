@@ -23,38 +23,40 @@ import (
 
 // Options are the server dependencies.
 type Options struct {
-	Config    *config.Config
-	Store     *store.Store
-	Logger    *log.Logger
-	Secrets   *secretbox.Box
-	TOTPBox   *secretbox.Box
-	Telemt    *telemtclient.Client
-	Container *container.Client
-	Geo       *geo.Resolver
-	Collector *collector.Collector
-	Webhooks  *webhook.Dispatcher
-	Metrics   *metrics.Metrics
-	Maintain  *maintenance.Runner
-	Version   string
-	Restart   func()
+	Config     *config.Config
+	Store      *store.Store
+	Logger     *log.Logger
+	Secrets    *secretbox.Box
+	TOTPBox    *secretbox.Box
+	Telemt     *telemtclient.Client
+	Container  *container.Client
+	Geo        *geo.Resolver
+	GeoUpdater *geo.Updater
+	Collector  *collector.Collector
+	Webhooks   *webhook.Dispatcher
+	Metrics    *metrics.Metrics
+	Maintain   *maintenance.Runner
+	Version    string
+	Restart    func()
 }
 
 // Server serves the REST API.
 type Server struct {
-	cfg       *config.Config
-	store     *store.Store
-	log       *log.Logger
-	secrets   *secretbox.Box
-	totpBox   *secretbox.Box
-	telemt    *telemtclient.Client
-	container *container.Client
-	geo       *geo.Resolver
-	collector *collector.Collector
-	webhooks  *webhook.Dispatcher
-	metrics   *metrics.Metrics
-	maint     *maintenance.Runner
-	version   string
-	restart   func()
+	cfg        *config.Config
+	store      *store.Store
+	log        *log.Logger
+	secrets    *secretbox.Box
+	totpBox    *secretbox.Box
+	telemt     *telemtclient.Client
+	container  *container.Client
+	geo        *geo.Resolver
+	geoUpdater *geo.Updater
+	collector  *collector.Collector
+	webhooks   *webhook.Dispatcher
+	metrics    *metrics.Metrics
+	maint      *maintenance.Runner
+	version    string
+	restart    func()
 
 	allowed []netip.Prefix
 	trusted []netip.Prefix
@@ -69,20 +71,21 @@ type Server struct {
 // New creates the API server.
 func New(opts Options) *Server {
 	s := &Server{
-		cfg:       opts.Config,
-		store:     opts.Store,
-		log:       opts.Logger,
-		secrets:   opts.Secrets,
-		totpBox:   opts.TOTPBox,
-		telemt:    opts.Telemt,
-		container: opts.Container,
-		geo:       opts.Geo,
-		collector: opts.Collector,
-		webhooks:  opts.Webhooks,
-		metrics:   opts.Metrics,
-		maint:     opts.Maintain,
-		version:   opts.Version,
-		restart:   opts.Restart,
+		cfg:        opts.Config,
+		store:      opts.Store,
+		log:        opts.Logger,
+		secrets:    opts.Secrets,
+		totpBox:    opts.TOTPBox,
+		telemt:     opts.Telemt,
+		container:  opts.Container,
+		geo:        opts.Geo,
+		geoUpdater: opts.GeoUpdater,
+		collector:  opts.Collector,
+		webhooks:   opts.Webhooks,
+		metrics:    opts.Metrics,
+		maint:      opts.Maintain,
+		version:    opts.Version,
+		restart:    opts.Restart,
 	}
 	if s.log == nil {
 		s.log = log.Default()

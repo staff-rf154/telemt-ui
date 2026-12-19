@@ -6,24 +6,53 @@ import (
 	"testing"
 )
 
-func TestResolvePathsPrefersUploadedFiles(t *testing.T) {
+func writeTestFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("test"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolvePathsPrecedence(t *testing.T) {
 	dir := t.TempDir()
-	city := CityPath(dir)
-	asn := ASNPath(dir)
-	if err := os.WriteFile(city, []byte("city"), 0o644); err != nil {
-		t.Fatal(err)
+	bundled := t.TempDir()
+	autoDir := AutoDir(dir)
+	manualCity, manualASN := CityPath(dir), ASNPath(dir)
+	autoCity, autoASN := CityPath(autoDir), ASNPath(autoDir)
+	bundledCity, bundledASN := CityPath(bundled), ASNPath(bundled)
+	writeTestFile(t, bundledCity)
+	writeTestFile(t, bundledASN)
+
+	gotCity, gotASN := ResolvePaths(dir, "", "", bundled)
+	if gotCity != bundledCity || gotASN != bundledASN {
+		t.Fatalf("bundled paths = %q, %q", gotCity, gotASN)
 	}
-	if err := os.WriteFile(asn, []byte("asn"), 0o644); err != nil {
-		t.Fatal(err)
+
+	writeTestFile(t, autoCity)
+	writeTestFile(t, autoASN)
+	gotCity, gotASN = ResolvePaths(dir, "", "", bundled)
+	if gotCity != autoCity || gotASN != autoASN {
+		t.Fatalf("auto paths = %q, %q", gotCity, gotASN)
 	}
-	gotCity, gotASN := ResolvePaths(dir, "/env/city.mmdb", "/env/asn.mmdb")
-	if gotCity != city || gotASN != asn {
-		t.Fatalf("paths = %q, %q", gotCity, gotASN)
+
+	writeTestFile(t, manualCity)
+	writeTestFile(t, manualASN)
+	gotCity, gotASN = ResolvePaths(dir, "", "", bundled)
+	if gotCity != manualCity || gotASN != manualASN {
+		t.Fatalf("manual paths = %q, %q", gotCity, gotASN)
 	}
+
+	envDir := t.TempDir()
+	envCity, envASN := filepath.Join(envDir, "city.mmdb"), filepath.Join(envDir, "asn.mmdb")
+	writeTestFile(t, envCity)
+	writeTestFile(t, envASN)
 	emptyDir := t.TempDir()
-	gotCity, gotASN = ResolvePaths(emptyDir, "/env/city.mmdb", "/env/asn.mmdb")
-	if gotCity != "/env/city.mmdb" || gotASN != "/env/asn.mmdb" {
-		t.Fatalf("fallback paths = %q, %q", gotCity, gotASN)
+	gotCity, gotASN = ResolvePaths(emptyDir, envCity, envASN, bundled)
+	if gotCity != envCity || gotASN != envASN {
+		t.Fatalf("env paths = %q, %q", gotCity, gotASN)
 	}
 }
 

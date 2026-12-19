@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,13 +21,26 @@ type geoDBStatusDTO struct {
 	Size         int64      `json:"size"`
 	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 	DatabaseType string     `json:"database_type,omitempty"`
+	Source       string     `json:"source,omitempty"`
+}
+
+type geoUpdateStatusDTO struct {
+	Enabled         bool       `json:"enabled"`
+	IntervalSeconds int64      `json:"interval_seconds"`
+	Source          string     `json:"source"`
+	LastChecked     *time.Time `json:"last_checked,omitempty"`
+	LastSuccess     *time.Time `json:"last_success,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	CityVersion     string     `json:"city_version,omitempty"`
+	ASNVersion      string     `json:"asn_version,omitempty"`
 }
 
 type geoStatusDTO struct {
-	Available bool           `json:"available"`
-	BuildTime *time.Time     `json:"build_time,omitempty"`
-	City      geoDBStatusDTO `json:"city"`
-	ASN       geoDBStatusDTO `json:"asn"`
+	Available bool                `json:"available"`
+	BuildTime *time.Time          `json:"build_time,omitempty"`
+	City      geoDBStatusDTO      `json:"city"`
+	ASN       geoDBStatusDTO      `json:"asn"`
+	Update    *geoUpdateStatusDTO `json:"update,omitempty"`
 }
 
 func (s *Server) geoDir() string {
@@ -45,12 +59,13 @@ func (s *Server) geoConfigPaths() (dir, city, asn string) {
 	return dir, city, asn
 }
 
-func geoDBStatusDTOFrom(src geo.DBStatus) geoDBStatusDTO {
+func geoDBStatusDTOFrom(src geo.DBStatus, source string) geoDBStatusDTO {
 	out := geoDBStatusDTO{
 		Loaded:       src.Loaded,
 		Path:         src.Path,
 		Size:         src.Size,
 		DatabaseType: src.DatabaseType,
+		Source:       source,
 	}
 	if !src.ModTime.IsZero() {
 		t := src.ModTime.UTC()
@@ -60,20 +75,80 @@ func geoDBStatusDTOFrom(src geo.DBStatus) geoDBStatusDTO {
 }
 
 func (s *Server) geoStatus() geoStatusDTO {
-	if s.geo == nil {
-		return geoStatusDTO{}
+	out := geoStatusDTO{}
+	if s.geo != nil {
+		st := s.geo.Status()
+		out = geoStatusDTO{
+			Available: st.Available,
+			City:      geoDBStatusDTOFrom(st.City, s.geoSource("city", st.City.Path)),
+			ASN:       geoDBStatusDTOFrom(st.ASN, s.geoSource("asn", st.ASN.Path)),
+		}
+		if !st.BuildTime.IsZero() {
+			t := st.BuildTime.UTC()
+			out.BuildTime = &t
+		}
 	}
-	st := s.geo.Status()
-	out := geoStatusDTO{
-		Available: st.Available,
-		City:      geoDBStatusDTOFrom(st.City),
-		ASN:       geoDBStatusDTOFrom(st.ASN),
-	}
-	if !st.BuildTime.IsZero() {
-		t := st.BuildTime.UTC()
-		out.BuildTime = &t
+	if s.geoUpdater != nil {
+		st := s.geoUpdater.Status()
+		update := &geoUpdateStatusDTO{
+			Enabled:         st.Enabled,
+			IntervalSeconds: int64(st.Interval / time.Second),
+			Source:          st.Source,
+			LastError:       st.LastError,
+			CityVersion:     st.CityVersion,
+			ASNVersion:      st.ASNVersion,
+		}
+		if !st.LastChecked.IsZero() {
+			t := st.LastChecked.UTC()
+			update.LastChecked = &t
+		}
+		if !st.LastSuccess.IsZero() {
+			t := st.LastSuccess.UTC()
+			update.LastSuccess = &t
+		}
+		out.Update = update
 	}
 	return out
+}
+
+func (s *Server) geoSource(kind, path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	dir := s.geoDir()
+	if samePath(path, kindPath(dir, kind)) {
+		return "uploaded"
+	}
+	if samePath(path, kindPath(geo.AutoDir(dir), kind)) {
+		return "auto"
+	}
+	if s.cfg != nil {
+		envPath := s.cfg.GeoIPCity
+		bundledDir := s.cfg.GeoIPBundledDir
+		if kind == "asn" {
+			envPath = s.cfg.GeoIPASN
+		}
+		if samePath(path, envPath) {
+			return "env"
+		}
+		if samePath(path, kindPath(bundledDir, kind)) {
+			return "bundled"
+		}
+	}
+	return "custom"
+}
+
+func kindPath(dir, kind string) string {
+	if kind == "asn" {
+		return geo.ASNPath(dir)
+	}
+	return geo.CityPath(dir)
+}
+
+func samePath(a, b string) bool {
+	b = strings.TrimSpace(b)
+	return b != "" && filepath.Clean(a) == filepath.Clean(b)
 }
 
 func (s *Server) handleGetGeoIP(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +284,11 @@ func (s *Server) handleUploadGeoIP(w http.ResponseWriter, r *http.Request) {
 	tmpPath = ""
 
 	dir, cityFallback, asnFallback := s.geoConfigPaths()
-	cityPath, asnPath := geo.ResolvePaths(dir, cityFallback, asnFallback)
+	bundledDir := ""
+	if s.cfg != nil {
+		bundledDir = strings.TrimSpace(s.cfg.GeoIPBundledDir)
+	}
+	cityPath, asnPath := geo.ResolvePaths(dir, cityFallback, asnFallback, bundledDir)
 	if err := s.geo.Reload(cityPath, asnPath); err != nil {
 		if s.log != nil {
 			s.log.Printf("httpapi: geoip reload: %v", err)

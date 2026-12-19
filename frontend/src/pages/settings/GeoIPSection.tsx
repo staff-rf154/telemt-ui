@@ -9,18 +9,34 @@ import { notifyInfo, notifySuccess } from '../../lib/toaster';
 
 type GeoKind = 'city' | 'asn';
 
+const sourceLabels: Record<string, string> = {
+  uploaded: 'загружена вручную',
+  auto: 'автообновление P3TERX',
+  env: 'путь из переменной окружения',
+  bundled: 'встроена в образ',
+  custom: 'нестандартный путь',
+};
+
+function formatUpdateInterval(seconds: number): string {
+  if (seconds <= 0) return 'выключено';
+  if (seconds % 86400 === 0) return `каждые ${seconds / 86400} д`;
+  if (seconds % 3600 === 0) return `каждые ${seconds / 3600} ч`;
+  if (seconds % 60 === 0) return `каждые ${seconds / 60} мин`;
+  return `каждые ${seconds} с`;
+}
+
 const kinds: Array<{ id: GeoKind; title: string; file: string; hint: string }> = [
   {
     id: 'city',
     title: 'Город и координаты',
     file: 'GeoLite2-City.mmdb',
-    hint: 'Страна, название и координаты для карты. Файл GeoLite2-City.mmdb из MaxMind.',
+    hint: 'Страна, название и координаты для карты. Файл GeoLite2-City.mmdb из P3TERX/GeoLite.mmdb.',
   },
   {
     id: 'asn',
     title: 'ASN и оператор',
     file: 'GeoLite2-ASN.mmdb',
-    hint: 'Номер автономной системы и название оператора. Файл GeoLite2-ASN.mmdb из MaxMind.',
+    hint: 'Номер автономной системы и название оператора. Файл GeoLite2-ASN.mmdb из P3TERX/GeoLite.mmdb.',
   },
 ];
 
@@ -37,6 +53,7 @@ export function GeoIPSection() {
   const statusQuery = useQuery({
     queryKey: ['geoip-settings'],
     queryFn: () => api.get<GeoIPStatusResponse>('/api/settings/geoip'),
+    refetchInterval: 60_000,
   });
 
   const onPick = (kind: GeoKind) => (event: ChangeEvent<HTMLInputElement>) => {
@@ -110,6 +127,10 @@ export function GeoIPSection() {
             <dd>{db?.database_type || '—'}</dd>
           </div>
           <div>
+            <dt>Источник</dt>
+            <dd>{db?.source ? sourceLabels[db.source] ?? db.source : '—'}</dd>
+          </div>
+          <div>
             <dt>Размер</dt>
             <dd>{db?.loaded ? formatBytes(db.size) : '—'}</dd>
           </div>
@@ -158,9 +179,9 @@ export function GeoIPSection() {
         )}
       </div>
       <p className="hint">
-        Загрузите mmdb-базы MaxMind GeoLite2. Файлы сохраняются в каталоге данных панели и применяются сразу,
-        без перезапуска: новые подключения и уже накопленные IP обогащаются автоматически. База City нужна для
-        координат на карте, база ASN — для номера и названия оператора.
+        В образ встроены базовые City/ASN; фоновый updater периодически проверяет
+        P3TERX/GeoLite.mmdb и заменяет их без перезапуска. Ручная загрузка mmdb имеет приоритет
+        над автообновлением. База City нужна для координат на карте, база ASN — для номера и названия оператора.
       </p>
 
       {statusQuery.isLoading && <LoadingBlock text="Загрузка статуса GeoIP…" />}
@@ -169,10 +190,47 @@ export function GeoIPSection() {
       {fields.kind && <Alert theme="danger" message={fields.kind} />}
 
       {statusQuery.data && (
-        <div className="geoip-grid">
-          {renderCard('city', cityInputRef)}
-          {renderCard('asn', asnInputRef)}
-        </div>
+        <>
+          <div className="geoip-grid">
+            {renderCard('city', cityInputRef)}
+            {renderCard('asn', asnInputRef)}
+          </div>
+          {statusQuery.data.update && (
+            <div className="geoip-update">
+              <div className="geoip-update__head">
+                <h3 className="geoip-card__title">Автообновление P3TERX</h3>
+                <Label theme={statusQuery.data.update.enabled ? (statusQuery.data.update.last_error ? 'warning' : 'success') : 'normal'} size="s">
+                  {statusQuery.data.update.enabled ? (statusQuery.data.update.last_error ? 'ошибка' : 'включено') : 'выключено'}
+                </Label>
+              </div>
+              <p className="hint">
+                Проверка обновлений: {formatUpdateInterval(statusQuery.data.update.interval_seconds)}. Источник:{' '}
+                <span className="mono break-all">{statusQuery.data.update.source || '—'}</span>
+              </p>
+              <dl className="details geoip-card__details">
+                <div>
+                  <dt>Последняя проверка</dt>
+                  <dd>{formatDateTime(statusQuery.data.update.last_checked)}</dd>
+                </div>
+                <div>
+                  <dt>Последнее применение</dt>
+                  <dd>{formatDateTime(statusQuery.data.update.last_success)}</dd>
+                </div>
+                <div>
+                  <dt>Версия City</dt>
+                  <dd className="mono">{statusQuery.data.update.city_version || '—'}</dd>
+                </div>
+                <div>
+                  <dt>Версия ASN</dt>
+                  <dd className="mono">{statusQuery.data.update.asn_version || '—'}</dd>
+                </div>
+              </dl>
+              {statusQuery.data.update.last_error && (
+                <Alert theme="warning" title="Последняя проверка не удалась" message={statusQuery.data.update.last_error} />
+              )}
+            </div>
+          )}
+        </>
       )}
     </Card>
   );

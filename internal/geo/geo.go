@@ -19,6 +19,9 @@ import (
 const (
 	cityFilename = "GeoLite2-City.mmdb"
 	asnFilename  = "GeoLite2-ASN.mmdb"
+
+	// DefaultBundledDir is where Docker images place the built-in databases.
+	DefaultBundledDir = "/usr/share/telemt-ui/geoip"
 )
 
 // Info is resolved geolocation.
@@ -55,16 +58,37 @@ func CityPath(dir string) string { return filepath.Join(dir, cityFilename) }
 // ASNPath returns the path of an uploaded ASN database in dir.
 func ASNPath(dir string) string { return filepath.Join(dir, asnFilename) }
 
-// ResolvePaths prefers uploaded databases in dir and falls back to env paths.
-func ResolvePaths(dir, cityFallback, asnFallback string) (cityPath, asnPath string) {
+// AutoDir returns the directory for databases downloaded by the updater.
+func AutoDir(dir string) string { return filepath.Join(dir, "auto") }
+
+// ResolvePaths selects databases in this order: manual upload, automatic
+// update, explicit environment paths, then databases bundled into the image.
+func ResolvePaths(dir, cityFallback, asnFallback, bundledDir string) (cityPath, asnPath string) {
 	cityPath = strings.TrimSpace(cityFallback)
 	asnPath = strings.TrimSpace(asnFallback)
 	if dir = strings.TrimSpace(dir); dir != "" {
-		if p := CityPath(dir); regularFile(p) {
-			cityPath = p
+		autoDir := AutoDir(dir)
+		for _, candidate := range []string{CityPath(autoDir), CityPath(dir)} {
+			if regularFile(candidate) {
+				cityPath = candidate
+			}
 		}
-		if p := ASNPath(dir); regularFile(p) {
-			asnPath = p
+		for _, candidate := range []string{ASNPath(autoDir), ASNPath(dir)} {
+			if regularFile(candidate) {
+				asnPath = candidate
+			}
+		}
+	}
+	if bundledDir = strings.TrimSpace(bundledDir); bundledDir != "" {
+		if cityPath == "" || !regularFile(cityPath) {
+			if p := CityPath(bundledDir); regularFile(p) {
+				cityPath = p
+			}
+		}
+		if asnPath == "" || !regularFile(asnPath) {
+			if p := ASNPath(bundledDir); regularFile(p) {
+				asnPath = p
+			}
 		}
 	}
 	return cityPath, asnPath

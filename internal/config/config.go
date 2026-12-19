@@ -30,10 +30,14 @@ type Config struct {
 	TelemtTimeout        time.Duration
 	TelemtRestartTimeout time.Duration
 
-	GeoIPCity string
-	GeoIPASN  string
-	GeoIPDir  string
-	LogLevel  string
+	GeoIPCity              string
+	GeoIPASN               string
+	GeoIPDir               string
+	GeoIPBundledDir        string
+	GeoIPUpdateURL         string
+	GeoIPUpdateFallbackURL string
+	GeoIPUpdateInterval    time.Duration
+	LogLevel               string
 
 	TelemtAPIURL        string
 	TelemtAPIToken      string
@@ -53,35 +57,39 @@ type Config struct {
 // Load reads configuration from environment variables, applying safe defaults.
 func Load() (*Config, error) {
 	c := &Config{
-		ListenAddr:           env("TELEMT_UI_LISTEN", "TGADMIN_LISTEN", ":8080"),
-		DBPath:               env("TELEMT_UI_DB_PATH", "TGADMIN_DB_PATH", "./data/telemt-ui.db"),
-		SecretKey:            env("TELEMT_UI_SECRET_KEY", "TGADMIN_SECRET_KEY", ""),
-		TOTPKey:              env("TELEMT_UI_TOTP_KEY", "TGADMIN_TOTP_KEY", ""),
-		BaseURL:              env("TELEMT_UI_BASE_URL", "TGADMIN_BASE_URL", ""),
-		AllowedCIDRs:         envList("TELEMT_UI_ALLOWED_CIDRS", "TGADMIN_ALLOWED_CIDRS", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"),
-		TrustedProxies:       envList("TELEMT_UI_TRUSTED_PROXIES", "TGADMIN_TRUSTED_PROXIES", ""),
-		CollectInterval:      envDuration("TELEMT_UI_COLLECT_INTERVAL", "TGADMIN_COLLECT_INTERVAL", time.Minute),
-		Retention:            envDuration("TELEMT_UI_RETENTION", "TGADMIN_RETENTION", 720*time.Hour),
-		SessionTTL:           envDuration("TELEMT_UI_SESSION_TTL", "TGADMIN_SESSION_TTL", 7*24*time.Hour),
-		BackupDir:            env("TELEMT_UI_BACKUP_DIR", "TGADMIN_BACKUP_DIR", "./data/backups"),
-		DockerSocket:         env("TELEMT_UI_DOCKER_SOCKET", "TGADMIN_DOCKER_SOCKET", "/var/run/docker.sock"),
-		TelemtTimeout:        envDuration("TELEMT_UI_TELEMT_TIMEOUT", "TGADMIN_TELEMT_TIMEOUT", 10*time.Second),
-		TelemtRestartTimeout: envDuration("TELEMT_UI_TELEMT_RESTART_TIMEOUT", "TGADMIN_TELEMT_RESTART_TIMEOUT", 60*time.Second),
-		GeoIPCity:            env("TELEMT_UI_GEOIP_CITY", "TGADMIN_GEOIP_CITY", ""),
-		GeoIPASN:             env("TELEMT_UI_GEOIP_ASN", "TGADMIN_GEOIP_ASN", ""),
-		GeoIPDir:             env("TELEMT_UI_GEOIP_DIR", "TGADMIN_GEOIP_DIR", "/var/lib/telemt-ui/geoip"),
-		LogLevel:             env("TELEMT_UI_LOG_LEVEL", "TGADMIN_LOG_LEVEL", "info"),
-		TelemtAPIURL:         env("TELEMT_API_URL", "", "http://telemt:9091"),
-		TelemtAPIToken:       env("TELEMT_API_TOKEN", "", ""),
-		TelemtConfigPath:     env("TELEMT_CONFIG_PATH", "", "/etc/telemt/telemt.toml"),
-		TelemtContainerName:  env("TELEMT_CONTAINER_NAME", "", "telemt"),
-		TelemtRestartMode:    env("TELEMT_RESTART_MODE", "", "docker"),
-		PublicHost:           env("TELEMT_PUBLIC_HOST", "", ""),
-		PublicPort:           envInt("TELEMT_PUBLIC_PORT", "", 443),
-		TelemtTLSDomain:      env("TELEMT_TLS_DOMAIN", "", ""),
-		TLSCert:              env("TELEMT_UI_TLS_CERT", "TGADMIN_TLS_CERT", ""),
-		TLSKey:               env("TELEMT_UI_TLS_KEY", "TGADMIN_TLS_KEY", ""),
-		TLSDir:               env("TELEMT_UI_TLS_DIR", "TGADMIN_TLS_DIR", "/var/lib/telemt-ui/tls"),
+		ListenAddr:             env("TELEMT_UI_LISTEN", "TGADMIN_LISTEN", ":8080"),
+		DBPath:                 env("TELEMT_UI_DB_PATH", "TGADMIN_DB_PATH", "./data/telemt-ui.db"),
+		SecretKey:              env("TELEMT_UI_SECRET_KEY", "TGADMIN_SECRET_KEY", ""),
+		TOTPKey:                env("TELEMT_UI_TOTP_KEY", "TGADMIN_TOTP_KEY", ""),
+		BaseURL:                env("TELEMT_UI_BASE_URL", "TGADMIN_BASE_URL", ""),
+		AllowedCIDRs:           envList("TELEMT_UI_ALLOWED_CIDRS", "TGADMIN_ALLOWED_CIDRS", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"),
+		TrustedProxies:         envList("TELEMT_UI_TRUSTED_PROXIES", "TGADMIN_TRUSTED_PROXIES", ""),
+		CollectInterval:        envDuration("TELEMT_UI_COLLECT_INTERVAL", "TGADMIN_COLLECT_INTERVAL", time.Minute),
+		Retention:              envDuration("TELEMT_UI_RETENTION", "TGADMIN_RETENTION", 720*time.Hour),
+		SessionTTL:             envDuration("TELEMT_UI_SESSION_TTL", "TGADMIN_SESSION_TTL", 7*24*time.Hour),
+		BackupDir:              env("TELEMT_UI_BACKUP_DIR", "TGADMIN_BACKUP_DIR", "./data/backups"),
+		DockerSocket:           env("TELEMT_UI_DOCKER_SOCKET", "TGADMIN_DOCKER_SOCKET", "/var/run/docker.sock"),
+		TelemtTimeout:          envDuration("TELEMT_UI_TELEMT_TIMEOUT", "TGADMIN_TELEMT_TIMEOUT", 10*time.Second),
+		TelemtRestartTimeout:   envDuration("TELEMT_UI_TELEMT_RESTART_TIMEOUT", "TGADMIN_TELEMT_RESTART_TIMEOUT", 60*time.Second),
+		GeoIPCity:              env("TELEMT_UI_GEOIP_CITY", "TGADMIN_GEOIP_CITY", ""),
+		GeoIPASN:               env("TELEMT_UI_GEOIP_ASN", "TGADMIN_GEOIP_ASN", ""),
+		GeoIPDir:               env("TELEMT_UI_GEOIP_DIR", "TGADMIN_GEOIP_DIR", "/var/lib/telemt-ui/geoip"),
+		GeoIPBundledDir:        env("TELEMT_UI_GEOIP_BUNDLED_DIR", "TGADMIN_GEOIP_BUNDLED_DIR", "/usr/share/telemt-ui/geoip"),
+		GeoIPUpdateURL:         env("TELEMT_UI_GEOIP_UPDATE_URL", "TGADMIN_GEOIP_UPDATE_URL", "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download"),
+		GeoIPUpdateFallbackURL: env("TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL", "TGADMIN_GEOIP_UPDATE_FALLBACK_URL", ""),
+		GeoIPUpdateInterval:    envDuration("TELEMT_UI_GEOIP_UPDATE_INTERVAL", "TGADMIN_GEOIP_UPDATE_INTERVAL", 24*time.Hour),
+		LogLevel:               env("TELEMT_UI_LOG_LEVEL", "TGADMIN_LOG_LEVEL", "info"),
+		TelemtAPIURL:           env("TELEMT_API_URL", "", "http://telemt:9091"),
+		TelemtAPIToken:         env("TELEMT_API_TOKEN", "", ""),
+		TelemtConfigPath:       env("TELEMT_CONFIG_PATH", "", "/etc/telemt/telemt.toml"),
+		TelemtContainerName:    env("TELEMT_CONTAINER_NAME", "", "telemt"),
+		TelemtRestartMode:      env("TELEMT_RESTART_MODE", "", "docker"),
+		PublicHost:             env("TELEMT_PUBLIC_HOST", "", ""),
+		PublicPort:             envInt("TELEMT_PUBLIC_PORT", "", 443),
+		TelemtTLSDomain:        env("TELEMT_TLS_DOMAIN", "", ""),
+		TLSCert:                env("TELEMT_UI_TLS_CERT", "TGADMIN_TLS_CERT", ""),
+		TLSKey:                 env("TELEMT_UI_TLS_KEY", "TGADMIN_TLS_KEY", ""),
+		TLSDir:                 env("TELEMT_UI_TLS_DIR", "TGADMIN_TLS_DIR", "/var/lib/telemt-ui/tls"),
 	}
 	c.DBPath = resolveDBPath(c.DBPath)
 
@@ -99,6 +107,9 @@ func Load() (*Config, error) {
 	}
 	if c.SessionTTL <= 0 {
 		return nil, fmt.Errorf("TELEMT_UI_SESSION_TTL must be positive")
+	}
+	if c.GeoIPUpdateInterval < 0 {
+		return nil, fmt.Errorf("TELEMT_UI_GEOIP_UPDATE_INTERVAL must not be negative")
 	}
 	if c.PublicPort < 1 || c.PublicPort > 65535 {
 		return nil, fmt.Errorf("TELEMT_PUBLIC_PORT must be in 1..65535")

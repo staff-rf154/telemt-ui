@@ -207,3 +207,53 @@ func TestHandleUploadGeoIPAppliesAndEnriches(t *testing.T) {
 		t.Fatalf("coordinates missing: %+v", point)
 	}
 }
+
+func TestHandleGetGeoIPStatusReportsSourceAndUpdater(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	dir := t.TempDir()
+	bundled := t.TempDir()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(bundled, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	city, err := os.ReadFile(filepath.Join("testdata", "city.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asn, err := os.ReadFile(filepath.Join("testdata", "asn.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(geo.CityPath(bundled), city, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(geo.ASNPath(dir), asn, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg = &config.Config{GeoIPDir: dir, GeoIPBundledDir: bundled}
+	cityPath, asnPath := geo.ResolvePaths(dir, "", "", bundled)
+	srv.geo = geo.New(cityPath, asnPath, nil)
+	defer srv.geo.Close()
+	srv.geoUpdater = geo.NewUpdater("https://example.invalid/geolite", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/settings/geoip", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	srv.handleGetGeoIP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp geoStatusDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.City.Source != "bundled" || resp.ASN.Source != "uploaded" {
+		t.Fatalf("sources = city:%q asn:%q", resp.City.Source, resp.ASN.Source)
+	}
+	if resp.Update == nil || !resp.Update.Enabled || resp.Update.IntervalSeconds != 86400 {
+		t.Fatalf("update status = %+v", resp.Update)
+	}
+}
