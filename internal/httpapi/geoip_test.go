@@ -48,7 +48,7 @@ func TestHandleGetGeoIPStatus(t *testing.T) {
 	srv, closeStore := newImportTestServer(t)
 	defer closeStore()
 	srv.cfg = &config.Config{GeoIPDir: t.TempDir()}
-	srv.geo = geo.New("", "", nil)
+	srv.geo = geo.New(geo.Paths{}, nil)
 	defer srv.geo.Close()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/settings/geoip", nil)
@@ -72,7 +72,7 @@ func TestHandleUploadGeoIPRejectsInvalidInputs(t *testing.T) {
 	defer closeStore()
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
-	srv.geo = geo.New("", "", nil)
+	srv.geo = geo.New(geo.Paths{}, nil)
 	defer srv.geo.Close()
 
 	cases := []struct {
@@ -122,7 +122,7 @@ func TestHandleUploadGeoIPAppliesAndEnriches(t *testing.T) {
 	defer closeStore()
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
-	srv.geo = geo.New("", "", nil)
+	srv.geo = geo.New(geo.Paths{}, nil)
 	defer srv.geo.Close()
 
 	ctx := context.Background()
@@ -227,15 +227,18 @@ func TestHandleGetGeoIPStatusReportsSourceAndUpdater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(geo.CityPath(bundled), city, 0o644); err != nil {
+	if err := os.WriteFile(geo.CityV4Path(bundled), city, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(geo.CityV6Path(bundled), city, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(geo.ASNPath(dir), asn, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	srv.cfg = &config.Config{GeoIPDir: dir, GeoIPBundledDir: bundled}
-	cityPath, asnPath := geo.ResolvePaths(dir, "", "", bundled)
-	srv.geo = geo.New(cityPath, asnPath, nil)
+	paths := geo.ResolvePaths(dir, "", "", bundled)
+	srv.geo = geo.New(paths, nil)
 	defer srv.geo.Close()
 	srv.geoUpdater = geo.NewUpdater("https://example.invalid/geolite", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
 

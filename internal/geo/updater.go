@@ -17,7 +17,12 @@ import (
 	"time"
 )
 
-const maxGeoIPDownload = 300 << 20
+const (
+	maxGeoIPDownload  = 300 << 20
+	sapicsCityV4Asset = "geolite2-city-ipv4.mmdb"
+	sapicsCityV6Asset = "geolite2-city-ipv6.mmdb"
+	sapicsASNAsset    = "geolite2-asn.mmdb"
+)
 
 // UpdateStatus is a snapshot of the background updater state.
 type UpdateStatus struct {
@@ -41,7 +46,8 @@ type updateFile struct {
 type updateManifest struct {
 	Source    string     `json:"source"`
 	UpdatedAt time.Time  `json:"updated_at"`
-	City      updateFile `json:"city"`
+	CityV4    updateFile `json:"city_ipv4"`
+	CityV6    updateFile `json:"city_ipv6"`
 	ASN       updateFile `json:"asn"`
 }
 
@@ -50,8 +56,8 @@ type headMeta struct {
 	Size int64
 }
 
-// Updater periodically downloads City/ASN databases from the P3TERX
-// repository and asks the caller to reload the resolver.
+// Updater periodically downloads GeoLite2 City/ASN databases from the
+// sapics/ip-location-db release and asks the caller to reload the resolver.
 type Updater struct {
 	sourceURL   string
 	fallbackURL string
@@ -59,14 +65,14 @@ type Updater struct {
 	interval    time.Duration
 	client      *http.Client
 	logf        func(string, ...any)
-	reload      func(cityPath, asnPath string) error
+	reload      func(Paths) error
 
 	mu     sync.Mutex
 	status UpdateStatus
 }
 
 // NewUpdater creates a GeoIP updater. interval <= 0 disables automatic checks.
-func NewUpdater(sourceURL, fallbackURL, destDir string, interval time.Duration, logf func(string, ...any), reload func(cityPath, asnPath string) error) *Updater {
+func NewUpdater(sourceURL, fallbackURL, destDir string, interval time.Duration, logf func(string, ...any), reload func(Paths) error) *Updater {
 	if logf == nil {
 		logf = log.Default().Printf
 	}
@@ -152,30 +158,43 @@ func (u *Updater) Check(ctx context.Context) error {
 		bases = append(bases, fallback)
 	}
 
+	type assetHeads struct {
+		cityV4 headMeta
+		cityV6 headMeta
+		asn    headMeta
+	}
 	var base string
-	var cityHead, asnHead headMeta
+	var heads assetHeads
 	var lastErr error
 	for _, candidate := range bases {
-		cityHead, lastErr = headAsset(ctx, u.client, candidate+"/"+cityFilename)
+		var current assetHeads
+		current.cityV4, lastErr = headAsset(ctx, u.client, candidate+"/"+sapicsCityV4Asset)
 		if lastErr != nil {
 			continue
 		}
-		asnHead, lastErr = headAsset(ctx, u.client, candidate+"/"+asnFilename)
+		current.cityV6, lastErr = headAsset(ctx, u.client, candidate+"/"+sapicsCityV6Asset)
+		if lastErr != nil {
+			continue
+		}
+		current.asn, lastErr = headAsset(ctx, u.client, candidate+"/"+sapicsASNAsset)
 		if lastErr != nil {
 			continue
 		}
 		base = candidate
+		heads = current
 		break
 	}
 	if base == "" {
 		return u.fail(fmt.Errorf("не удалось проверить обновления: %w", lastErr))
 	}
 
-	cityTarget := CityPath(destDir)
+	cityV4Target := CityV4Path(destDir)
+	cityV6Target := CityV6Path(destDir)
 	asnTarget := ASNPath(destDir)
-	needCity := needsUpdate(manifest.City, cityHead, cityTarget)
-	needASN := needsUpdate(manifest.ASN, asnHead, asnTarget)
-	if !needCity && !needASN {
+	needCityV4 := needsUpdate(manifest.CityV4, heads.cityV4, cityV4Target)
+	needCityV6 := needsUpdate(manifest.CityV6, heads.cityV6, cityV6Target)
+	needASN := needsUpdate(manifest.ASN, heads.asn, asnTarget)
+	if !needCityV4 && !needCityV6 && !needASN {
 		u.success(manifest)
 		return nil
 	}
@@ -184,19 +203,23 @@ func (u *Updater) Check(ctx context.Context) error {
 	}
 
 	type pending struct {
-		kind   string
-		url    string
-		head   headMeta
-		target string
-		tmp    string
-		meta   updateFile
+		manifest string
+		asset    string
+		kind     string
+		head     headMeta
+		target   string
+		tmp      string
+		meta     updateFile
 	}
 	var jobs []pending
-	if needCity {
-		jobs = append(jobs, pending{kind: "city", url: base + "/" + cityFilename, head: cityHead, target: cityTarget})
+	if needCityV4 {
+		jobs = append(jobs, pending{manifest: "city_ipv4", asset: sapicsCityV4Asset, kind: "city", head: heads.cityV4, target: cityV4Target})
+	}
+	if needCityV6 {
+		jobs = append(jobs, pending{manifest: "city_ipv6", asset: sapicsCityV6Asset, kind: "city", head: heads.cityV6, target: cityV6Target})
 	}
 	if needASN {
-		jobs = append(jobs, pending{kind: "asn", url: base + "/" + asnFilename, head: asnHead, target: asnTarget})
+		jobs = append(jobs, pending{manifest: "asn", asset: sapicsASNAsset, kind: "asn", head: heads.asn, target: asnTarget})
 	}
 
 	cleanup := func() {
@@ -207,10 +230,11 @@ func (u *Updater) Check(ctx context.Context) error {
 		}
 	}
 	for i := range jobs {
-		tmp, meta, err := downloadAsset(ctx, u.client, jobs[i].url, destDir, jobs[i].kind, jobs[i].head)
+		url := base + "/" + jobs[i].asset
+		tmp, meta, err := downloadAsset(ctx, u.client, url, destDir, jobs[i].kind, jobs[i].head)
 		if err != nil {
 			cleanup()
-			return u.fail(fmt.Errorf("скачать %s: %w", jobs[i].kind, err))
+			return u.fail(fmt.Errorf("скачать %s: %w", jobs[i].asset, err))
 		}
 		jobs[i].tmp = tmp
 		jobs[i].meta = meta
@@ -219,28 +243,32 @@ func (u *Updater) Check(ctx context.Context) error {
 	for i := range jobs {
 		if err := os.Chmod(jobs[i].tmp, 0o644); err != nil {
 			cleanup()
-			return u.fail(fmt.Errorf("права %s: %w", jobs[i].kind, err))
+			return u.fail(fmt.Errorf("права %s: %w", jobs[i].asset, err))
 		}
 		if err := os.Rename(jobs[i].tmp, jobs[i].target); err != nil {
 			cleanup()
-			return u.fail(fmt.Errorf("сохранить %s: %w", jobs[i].kind, err))
+			return u.fail(fmt.Errorf("сохранить %s: %w", jobs[i].asset, err))
 		}
 		jobs[i].tmp = ""
 	}
 
 	if u.reload != nil {
-		if err := u.reload(cityTarget, asnTarget); err != nil {
+		paths := Paths{CityV4: cityV4Target, CityV6: cityV6Target, ASN: asnTarget}
+		if err := u.reload(paths); err != nil {
 			return u.fail(fmt.Errorf("применить обновление: %w", err))
 		}
 	}
 
-	next := updateManifest{Source: base, UpdatedAt: time.Now().UTC()}
-	next.City = manifest.City
-	next.ASN = manifest.ASN
+	next := manifest
+	next.Source = base
+	next.UpdatedAt = time.Now().UTC()
 	for _, job := range jobs {
-		if job.kind == "city" {
-			next.City = job.meta
-		} else {
+		switch job.manifest {
+		case "city_ipv4":
+			next.CityV4 = job.meta
+		case "city_ipv6":
+			next.CityV6 = job.meta
+		case "asn":
 			next.ASN = job.meta
 		}
 	}
@@ -248,7 +276,7 @@ func (u *Updater) Check(ctx context.Context) error {
 		return u.fail(fmt.Errorf("записать манифест: %w", err))
 	}
 	u.success(next)
-	u.logf("geoip update: applied %s (city=%s asn=%s)", base, shortVersion(next.City), shortVersion(next.ASN))
+	u.logf("geoip update: applied %s (city4=%s city6=%s asn=%s)", base, shortVersion(next.CityV4), shortVersion(next.CityV6), shortVersion(next.ASN))
 	return nil
 }
 
@@ -263,9 +291,22 @@ func (u *Updater) success(manifest updateManifest) {
 	u.mu.Lock()
 	u.status.LastSuccess = time.Now().UTC()
 	u.status.LastError = ""
-	u.status.CityVersion = shortVersion(manifest.City)
+	u.status.CityVersion = cityVersion(manifest)
 	u.status.ASNVersion = shortVersion(manifest.ASN)
 	u.mu.Unlock()
+}
+
+func cityVersion(manifest updateManifest) string {
+	v4 := shortVersion(manifest.CityV4)
+	v6 := shortVersion(manifest.CityV6)
+	switch {
+	case v4 == "":
+		return v6
+	case v6 == "", v4 == v6:
+		return v4
+	default:
+		return v4 + "+" + v6
+	}
 }
 
 func shortVersion(file updateFile) string {

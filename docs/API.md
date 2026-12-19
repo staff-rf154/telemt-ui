@@ -115,8 +115,11 @@ IP берётся из `RemoteAddr`. Если запрос пришёл с до�
 
 GeoIP: `city` и `asn` в статусе — `{loaded, path, size, updated_at?, database_type?, source?}`,
 где `source` — `uploaded`, `auto`, `env`, `bundled` или `custom`.
-Приоритет путей: ручная загрузка в `TELEMT_UI_GEOIP_DIR`, затем
-`GeoIPDir/auto`, затем `TELEMT_UI_GEOIP_CITY/ASN`, затем встроенные базы из
+Приоритет путей: ручная загрузка в `TELEMT_UI_GEOIP_DIR` (для City —
+combined `GeoLite2-City.mmdb`), затем split-базы sapics
+`GeoIPDir/auto/GeoLite2-City-IPv4.mmdb` + `GeoLite2-City-IPv6.mmdb` и
+`GeoLite2-ASN.mmdb` (с откатом на legacy combined `GeoLite2-City.mmdb`),
+затем `TELEMT_UI_GEOIP_CITY/ASN`, затем встроенные базы из
 `TELEMT_UI_GEOIP_BUNDLED_DIR` (`/usr/share/telemt-ui/geoip` в образе).
 Загруженный файл проверяется maxminddb, атомарно заменяется в
 `TELEMT_UI_GEOIP_DIR` (по умолчанию `/var/lib/telemt-ui/geoip`), резолвер
@@ -124,10 +127,12 @@ GeoIP: `city` и `asn` в статусе — `{loaded, path, size, updated_at?, 
 (`enriched` — число обновлённых IP); перезапуск панели не требуется.
 `update` — `{enabled, interval_seconds, source, last_checked?, last_success?, last_error?, city_version?, asn_version?}`:
 фоновый updater периодически (по умолчанию 24h, `0` — выключить) проверяет
-P3TERX/GeoLite.mmdb (`TELEMT_UI_GEOIP_UPDATE_URL`, fallback
-`TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL`), скачивает изменившиеся City/ASN,
+`geolite2-city-ipv4.mmdb`, `geolite2-city-ipv6.mmdb` и `geolite2-asn.mmdb`
+из sapics/ip-location-db (`TELEMT_UI_GEOIP_UPDATE_URL`, fallback
+`TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL`), скачивает изменившиеся файлы,
 валидирует mmdb, атомарно сохраняет в `GeoIPDir/auto`, перезагружает резолвер
 и обогащает историю; при ошибке предыдущие базы остаются активными.
+`city_version` — версии City (для split-баз через `+`).
 `GET /api/map/points` возвращает точки с координатами, отсортированные по
 `first_seen`, клиентов для фильтра, `active` по live-статистике telemt;
 `days=0` — всё время, максимум 5000 точек (`truncated`). Для viewer без права

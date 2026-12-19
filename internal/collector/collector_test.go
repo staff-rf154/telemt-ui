@@ -56,7 +56,7 @@ func TestRunOnceCountsTotalOctetsDelta(t *testing.T) {
 	srv := newFakeTelemt(t, &total)
 	defer srv.Close()
 
-	c := New(st, telemtclient.New(srv.URL, "token", time.Second), geo.New("", "", nil), metrics.New(), log.New(io.Discard, "", 0), time.Hour)
+	c := New(st, telemtclient.New(srv.URL, "token", time.Second), geo.New(geo.Paths{}, nil), metrics.New(), log.New(io.Discard, "", 0), time.Hour)
 
 	total.Store(100)
 	if err := c.RunOnce(ctx); err != nil {

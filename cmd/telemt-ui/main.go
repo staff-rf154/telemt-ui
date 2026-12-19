@@ -182,18 +182,17 @@ func serve(logger *log.Logger) error {
 	} else {
 		ctl = container.New("", "")
 	}
-	resolveGeoPaths := func() (string, string) {
+	resolveGeoPaths := func() geo.Paths {
 		return geo.ResolvePaths(cfg.GeoIPDir, cfg.GeoIPCity, cfg.GeoIPASN, cfg.GeoIPBundledDir)
 	}
-	geoCityPath, geoASNPath := resolveGeoPaths()
-	logger.Printf("geoip: city=%s asn=%s", geoCityPath, geoASNPath)
-	geoResolver := geo.New(geoCityPath, geoASNPath, logger.Printf)
+	geoPaths := resolveGeoPaths()
+	logger.Printf("geoip: city=%s city_ipv4=%s city_ipv6=%s asn=%s", geoPaths.City, geoPaths.CityV4, geoPaths.CityV6, geoPaths.ASN)
+	geoResolver := geo.New(geoPaths, logger.Printf)
 	geoUpdater := geo.NewUpdater(
 		cfg.GeoIPUpdateURL, cfg.GeoIPUpdateFallbackURL, geo.AutoDir(cfg.GeoIPDir),
 		cfg.GeoIPUpdateInterval, logger.Printf,
-		func(_, _ string) error {
-			city, asn := resolveGeoPaths()
-			if err := geoResolver.Reload(city, asn); err != nil {
+		func(_ geo.Paths) error {
+			if err := geoResolver.Reload(resolveGeoPaths()); err != nil {
 				return err
 			}
 			if n, err := st.RefreshIPGeo(ctx, func(ip string) store.GeoInfo {

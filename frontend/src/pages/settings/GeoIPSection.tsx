@@ -11,7 +11,7 @@ type GeoKind = 'city' | 'asn';
 
 const sourceLabels: Record<string, string> = {
   uploaded: 'загружена вручную',
-  auto: 'автообновление P3TERX',
+  auto: 'автообновление sapics',
   env: 'путь из переменной окружения',
   bundled: 'встроена в образ',
   custom: 'нестандартный путь',
@@ -29,14 +29,14 @@ const kinds: Array<{ id: GeoKind; title: string; file: string; hint: string }> =
   {
     id: 'city',
     title: 'Город и координаты',
-    file: 'GeoLite2-City.mmdb',
-    hint: 'Страна, название и координаты для карты. Файл GeoLite2-City.mmdb из P3TERX/GeoLite.mmdb.',
+    file: 'GeoLite2-City-IPv4.mmdb + IPv6',
+    hint: 'Страна и координаты для карты. Автообновление загружает GeoLite2-City-IPv4.mmdb и GeoLite2-City-IPv6.mmdb из sapics/ip-location-db; вручную можно загрузить combined GeoLite2-City.mmdb.',
   },
   {
     id: 'asn',
     title: 'ASN и оператор',
     file: 'GeoLite2-ASN.mmdb',
-    hint: 'Номер автономной системы и название оператора. Файл GeoLite2-ASN.mmdb из P3TERX/GeoLite.mmdb.',
+    hint: 'Номер автономной системы и название оператора. Файл GeoLite2-ASN.mmdb из sapics/ip-location-db.',
   },
 ];
 
@@ -179,9 +179,10 @@ export function GeoIPSection() {
         )}
       </div>
       <p className="hint">
-        В образ встроены базовые City/ASN; фоновый updater периодически проверяет
-        P3TERX/GeoLite.mmdb и заменяет их без перезапуска. Ручная загрузка mmdb имеет приоритет
-        над автообновлением. База City нужна для координат на карте, база ASN — для номера и названия оператора.
+        В образ встроены базовые City (IPv4/IPv6) и ASN; фоновый updater периодически проверяет
+        sapics/ip-location-db и заменяет их без перезапуска. Ручная загрузка combined
+        GeoLite2-City.mmdb имеет приоритет над автообновлением. База City нужна для координат на карте,
+        база ASN — для номера и названия оператора.
       </p>
 
       {statusQuery.isLoading && <LoadingBlock text="Загрузка статуса GeoIP…" />}
@@ -198,7 +199,7 @@ export function GeoIPSection() {
           {statusQuery.data.update && (
             <div className="geoip-update">
               <div className="geoip-update__head">
-                <h3 className="geoip-card__title">Автообновление P3TERX</h3>
+                <h3 className="geoip-card__title">Автообновление sapics</h3>
                 <Label theme={statusQuery.data.update.enabled ? (statusQuery.data.update.last_error ? 'warning' : 'success') : 'normal'} size="s">
                   {statusQuery.data.update.enabled ? (statusQuery.data.update.last_error ? 'ошибка' : 'включено') : 'выключено'}
                 </Label>

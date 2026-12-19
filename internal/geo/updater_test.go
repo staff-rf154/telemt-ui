@@ -13,11 +13,15 @@ import (
 )
 
 func TestUpdaterDownloadsAppliesAndSkipsUnchanged(t *testing.T) {
-	city, err := os.ReadFile(filepath.Join("testdata", "city.mmdb"))
+	cityV4, err := os.ReadFile(filepath.Join("testdata", "city-v4.mmdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	asn, err := os.ReadFile(filepath.Join("testdata", "asn.mmdb"))
+	cityV6, err := os.ReadFile(filepath.Join("testdata", "city-v6.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asn, err := os.ReadFile(filepath.Join("testdata", "asn-flat.mmdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,9 +31,11 @@ func TestUpdaterDownloadsAppliesAndSkipsUnchanged(t *testing.T) {
 		var content []byte
 		var etag string
 		switch filepath.Base(r.URL.Path) {
-		case cityFilename:
-			content, etag = city, `"city-v1"`
-		case asnFilename:
+		case sapicsCityV4Asset:
+			content, etag = cityV4, `"city4-v1"`
+		case sapicsCityV6Asset:
+			content, etag = cityV6, `"city6-v1"`
+		case sapicsASNAsset:
 			content, etag = asn, `"asn-v1"`
 		default:
 			http.NotFound(w, r)
@@ -49,17 +55,20 @@ func TestUpdaterDownloadsAppliesAndSkipsUnchanged(t *testing.T) {
 
 	dest := t.TempDir()
 	reloads := 0
-	u := NewUpdater(server.URL, "", dest, 24*time.Hour, nil, func(_, _ string) error {
+	u := NewUpdater(server.URL, "", dest, 24*time.Hour, nil, func(paths Paths) error {
 		reloads++
+		if paths.CityV4 != CityV4Path(dest) || paths.CityV6 != CityV6Path(dest) || paths.ASN != ASNPath(dest) {
+			t.Fatalf("reload paths = %+v", paths)
+		}
 		return nil
 	})
 	if err := u.Check(context.Background()); err != nil {
 		t.Fatalf("check: %v", err)
 	}
-	if downloads != 2 || reloads != 1 {
+	if downloads != 3 || reloads != 1 {
 		t.Fatalf("downloads=%d reloads=%d", downloads, reloads)
 	}
-	for _, name := range []string{cityFilename, asnFilename} {
+	for _, name := range []string{cityV4Filename, cityV6Filename, asnFilename} {
 		if _, err := os.Stat(filepath.Join(dest, name)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -71,17 +80,21 @@ func TestUpdaterDownloadsAppliesAndSkipsUnchanged(t *testing.T) {
 	if err := u.Check(context.Background()); err != nil {
 		t.Fatalf("second check: %v", err)
 	}
-	if downloads != 2 || reloads != 1 {
+	if downloads != 3 || reloads != 1 {
 		t.Fatalf("unchanged check downloaded again: downloads=%d reloads=%d", downloads, reloads)
 	}
 }
 
 func TestUpdaterFallsBackAndKeepsOldOnInvalidDownload(t *testing.T) {
-	city, err := os.ReadFile(filepath.Join("testdata", "city.mmdb"))
+	cityV4, err := os.ReadFile(filepath.Join("testdata", "city-v4.mmdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	asn, err := os.ReadFile(filepath.Join("testdata", "asn.mmdb"))
+	cityV6, err := os.ReadFile(filepath.Join("testdata", "city-v6.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asn, err := os.ReadFile(filepath.Join("testdata", "asn-flat.mmdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +103,11 @@ func TestUpdaterFallsBackAndKeepsOldOnInvalidDownload(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var content []byte
 		switch filepath.Base(r.URL.Path) {
-		case cityFilename:
-			content = city
-		case asnFilename:
+		case sapicsCityV4Asset:
+			content = cityV4
+		case sapicsCityV6Asset:
+			content = cityV6
+		case sapicsASNAsset:
 			content = asn
 		default:
 			http.NotFound(w, r)
@@ -112,7 +127,7 @@ func TestUpdaterFallsBackAndKeepsOldOnInvalidDownload(t *testing.T) {
 
 	dest := t.TempDir()
 	reloads := 0
-	u := NewUpdater("http://127.0.0.1:1", server.URL, dest, 24*time.Hour, nil, func(_, _ string) error {
+	u := NewUpdater("http://127.0.0.1:1", server.URL, dest, 24*time.Hour, nil, func(Paths) error {
 		reloads++
 		return nil
 	})
@@ -122,7 +137,7 @@ func TestUpdaterFallsBackAndKeepsOldOnInvalidDownload(t *testing.T) {
 	if reloads != 1 {
 		t.Fatalf("reloads = %d", reloads)
 	}
-	oldCity, err := os.ReadFile(CityPath(dest))
+	oldCity, err := os.ReadFile(CityV4Path(dest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +150,7 @@ func TestUpdaterFallsBackAndKeepsOldOnInvalidDownload(t *testing.T) {
 	if reloads != 1 {
 		t.Fatalf("reloads after failure = %d", reloads)
 	}
-	nowCity, err := os.ReadFile(CityPath(dest))
+	nowCity, err := os.ReadFile(CityV4Path(dest))
 	if err != nil {
 		t.Fatal(err)
 	}

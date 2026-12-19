@@ -75,7 +75,7 @@ func Load() (*Config, error) {
 		GeoIPASN:               env("TELEMT_UI_GEOIP_ASN", "TGADMIN_GEOIP_ASN", ""),
 		GeoIPDir:               env("TELEMT_UI_GEOIP_DIR", "TGADMIN_GEOIP_DIR", "/var/lib/telemt-ui/geoip"),
 		GeoIPBundledDir:        env("TELEMT_UI_GEOIP_BUNDLED_DIR", "TGADMIN_GEOIP_BUNDLED_DIR", "/usr/share/telemt-ui/geoip"),
-		GeoIPUpdateURL:         env("TELEMT_UI_GEOIP_UPDATE_URL", "TGADMIN_GEOIP_UPDATE_URL", "https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download"),
+		GeoIPUpdateURL:         env("TELEMT_UI_GEOIP_UPDATE_URL", "TGADMIN_GEOIP_UPDATE_URL", "https://github.com/sapics/ip-location-db/releases/download/latest"),
 		GeoIPUpdateFallbackURL: env("TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL", "TGADMIN_GEOIP_UPDATE_FALLBACK_URL", ""),
 		GeoIPUpdateInterval:    envDuration("TELEMT_UI_GEOIP_UPDATE_INTERVAL", "TGADMIN_GEOIP_UPDATE_INTERVAL", 24*time.Hour),
 		LogLevel:               env("TELEMT_UI_LOG_LEVEL", "TGADMIN_LOG_LEVEL", "info"),

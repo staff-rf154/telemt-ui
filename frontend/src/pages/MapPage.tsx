@@ -258,7 +258,7 @@ export function MapPage() {
             {points.length === 0 ? (
               <EmptyBlock
                 title="Нет точек для отображения"
-                description="За выбранный период нет IP с определёнными координатами. Загрузите базу GeoLite2-City в настройках GeoIP или измените фильтры."
+                description="За выбранный период нет IP с определёнными координатами. Загрузите или обновите базы GeoIP в настройках или измените фильтры."
               />
             ) : (
               <div className={`map-layout${selected ? ' map-layout_with-side' : ''}`}>

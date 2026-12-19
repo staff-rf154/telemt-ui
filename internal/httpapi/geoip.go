@@ -117,33 +117,40 @@ func (s *Server) geoSource(kind, path string) string {
 		return ""
 	}
 	dir := s.geoDir()
-	if samePath(path, kindPath(dir, kind)) {
+	autoDir := geo.AutoDir(dir)
+	if kind == "city" {
+		if samePath(path, geo.CityPath(dir)) {
+			return "uploaded"
+		}
+		if samePath(path, geo.CityV4Path(autoDir)) || samePath(path, geo.CityV6Path(autoDir)) || samePath(path, geo.CityPath(autoDir)) {
+			return "auto"
+		}
+		if s.cfg != nil {
+			if samePath(path, s.cfg.GeoIPCity) {
+				return "env"
+			}
+			bundledDir := strings.TrimSpace(s.cfg.GeoIPBundledDir)
+			if samePath(path, geo.CityV4Path(bundledDir)) || samePath(path, geo.CityV6Path(bundledDir)) || samePath(path, geo.CityPath(bundledDir)) {
+				return "bundled"
+			}
+		}
+		return "custom"
+	}
+	if samePath(path, geo.ASNPath(dir)) {
 		return "uploaded"
 	}
-	if samePath(path, kindPath(geo.AutoDir(dir), kind)) {
+	if samePath(path, geo.ASNPath(autoDir)) {
 		return "auto"
 	}
 	if s.cfg != nil {
-		envPath := s.cfg.GeoIPCity
-		bundledDir := s.cfg.GeoIPBundledDir
-		if kind == "asn" {
-			envPath = s.cfg.GeoIPASN
-		}
-		if samePath(path, envPath) {
+		if samePath(path, s.cfg.GeoIPASN) {
 			return "env"
 		}
-		if samePath(path, kindPath(bundledDir, kind)) {
+		if samePath(path, geo.ASNPath(strings.TrimSpace(s.cfg.GeoIPBundledDir))) {
 			return "bundled"
 		}
 	}
 	return "custom"
-}
-
-func kindPath(dir, kind string) string {
-	if kind == "asn" {
-		return geo.ASNPath(dir)
-	}
-	return geo.CityPath(dir)
 }
 
 func samePath(a, b string) bool {
@@ -288,8 +295,8 @@ func (s *Server) handleUploadGeoIP(w http.ResponseWriter, r *http.Request) {
 	if s.cfg != nil {
 		bundledDir = strings.TrimSpace(s.cfg.GeoIPBundledDir)
 	}
-	cityPath, asnPath := geo.ResolvePaths(dir, cityFallback, asnFallback, bundledDir)
-	if err := s.geo.Reload(cityPath, asnPath); err != nil {
+	paths := geo.ResolvePaths(dir, cityFallback, asnFallback, bundledDir)
+	if err := s.geo.Reload(paths); err != nil {
 		if s.log != nil {
 			s.log.Printf("httpapi: geoip reload: %v", err)
 		}
