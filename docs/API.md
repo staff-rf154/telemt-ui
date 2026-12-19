@@ -133,12 +133,16 @@ combined `GeoLite2-City.mmdb`), затем split-базы sapics
 валидирует mmdb, атомарно сохраняет в `GeoIPDir/auto`, перезагружает резолвер
 и обогащает историю; при ошибке предыдущие базы остаются активными.
 `city_version` — версии City (для split-баз через `+`).
-`GET /api/map/points` возвращает точки с координатами, отсортированные по
-`first_seen`, клиентов для фильтра, `active` по live-статистике telemt;
-`days=0` — всё время, максимум 5000 точек (`truncated`). Для viewer без права
-показа IP поля `ip`/`ip_hidden` скрывают адрес. Поля точки: `client_id`,
-`username`, `ip?`, `ip_hidden?`, `country_code?`, `country_name?`, `asn?`,
-`operator?`, `latitude`, `longitude`, `first_seen`, `last_seen`, `active`.
+`GET /api/map/points` возвращает точки с координатами, клиентов для фильтра,
+`active` по live-статистике telemt; `days=0` — всё время, максимум 5000 точек
+(`truncated`). Без `client_id` возвращается по одной последней точке на
+клиента за период (по `last_seen DESC`, затем `username`), `total` — число
+таких точек; с `client_id` возвращается вся история подключений клиента,
+отсортированная по `first_seen ASC` (для линии последовательности). Для
+viewer без права показа IP поля `ip`/`ip_hidden` скрывают адрес. Поля точки:
+`client_id`, `username`, `ip?`, `ip_hidden?`, `country_code?`, `country_name?`,
+`asn?`, `operator?`, `latitude`, `longitude`, `first_seen`, `last_seen`,
+`active`.
 
 Источники ссылок: `ui` → `env` → `telemt` → автоопределение. `preview` отдаётся
 только администратору.

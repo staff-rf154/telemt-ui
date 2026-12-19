@@ -97,8 +97,66 @@ func TestHandleMapPointsFilterOrderAndActive(t *testing.T) {
 	if err := json.Unmarshal(allRec.Body.Bytes(), &allResp); err != nil {
 		t.Fatalf("decode all: %v", err)
 	}
-	if allResp.Total != 4 || len(allResp.Points) != 4 {
-		t.Fatalf("all points: total=%d len=%d", allResp.Total, len(allResp.Points))
+	if allResp.Total != 2 || len(allResp.Points) != 2 {
+		t.Fatalf("latest points: total=%d len=%d", allResp.Total, len(allResp.Points))
+	}
+	if allResp.Points[0].IP != "203.0.113.10" || allResp.Points[1].IP != "198.51.100.1" {
+		t.Fatalf("latest per client not selected: %+v", allResp.Points)
+	}
+}
+
+func TestHandleMapPointsWithoutClientReturnsLatestPerClientInPeriod(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	ctx := context.Background()
+
+	alice, err := srv.store.CreateClient(ctx, store.Client{Username: "alice", Enabled: true})
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	bob, err := srv.store.CreateClient(ctx, store.Client{Username: "bob", Enabled: true})
+	if err != nil {
+		t.Fatalf("create bob: %v", err)
+	}
+	carol, err := srv.store.CreateClient(ctx, store.Client{Username: "carol", Enabled: true})
+	if err != nil {
+		t.Fatalf("create carol: %v", err)
+	}
+	now := time.Now().UTC()
+	old := now.Add(-30 * 24 * time.Hour)
+	records := []store.IPRecord{
+		{ClientID: alice.ID, IP: "203.0.113.11", Latitude: ptrFloat(55.7), Longitude: ptrFloat(37.6), FirstSeen: now.Add(-48 * time.Hour), LastSeen: now.Add(-48 * time.Hour)},
+		{ClientID: alice.ID, IP: "203.0.113.12", Latitude: ptrFloat(52.5), Longitude: ptrFloat(13.4), FirstSeen: now.Add(-72 * time.Hour), LastSeen: now.Add(-time.Hour)},
+		{ClientID: bob.ID, IP: "198.51.100.2", Latitude: ptrFloat(40.7), Longitude: ptrFloat(-74.0), FirstSeen: now.Add(-24 * time.Hour), LastSeen: now.Add(-24 * time.Hour)},
+		{ClientID: carol.ID, IP: "192.0.2.3", Latitude: ptrFloat(48.8), Longitude: ptrFloat(2.3), FirstSeen: old, LastSeen: old},
+	}
+	for _, rec := range records {
+		if err := srv.store.UpsertIPHistory(ctx, rec); err != nil {
+			t.Fatalf("upsert %s: %v", rec.IP, err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/map/points?days=7", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	srv.handleMapPoints(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp mapPointsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Total != 2 || len(resp.Points) != 2 {
+		t.Fatalf("points: total=%d len=%d %+v", resp.Total, len(resp.Points), resp.Points)
+	}
+	if resp.Points[0].IP != "203.0.113.12" || resp.Points[1].IP != "198.51.100.2" {
+		t.Fatalf("unexpected latest points order: %+v", resp.Points)
+	}
+	for _, p := range resp.Points {
+		if p.ClientID == carol.ID {
+			t.Fatalf("old point outside period must be excluded: %+v", p)
+		}
 	}
 }
 

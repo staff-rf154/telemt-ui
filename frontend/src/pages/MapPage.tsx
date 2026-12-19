@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Card, Label, Select } from '@gravity-ui/uikit';
 import L from 'leaflet';
 import { api } from '../api/client';
@@ -43,7 +43,7 @@ function addTooltipLine(root: HTMLElement, label: string, value: string) {
   root.appendChild(row);
 }
 
-function buildTooltip(point: MapPoint, sequence?: number): HTMLElement {
+function buildPointInfo(point: MapPoint, sequence?: number): HTMLElement {
   const root = document.createElement('div');
   root.className = 'map-tooltip';
   const title = document.createElement('div');
@@ -83,9 +83,15 @@ function normLonLng(a: L.LatLngTuple, b: L.LatLngTuple): L.LatLngTuple {
   return [b[0], lonB];
 }
 
+interface MarkerEntry {
+  marker: L.Marker;
+  active: boolean;
+}
+
 export function MapPage() {
   const [clientId, setClientId] = useState('');
   const [days, setDays] = useState('30');
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ['map-points', clientId, days],
@@ -94,6 +100,7 @@ export function MapPage() {
       if (clientId) params.set('client_id', clientId);
       return api.get<MapPointsResponse>(`/api/map/points?${params.toString()}`);
     },
+    placeholderData: keepPreviousData,
   });
 
   const data = query.data;
@@ -114,11 +121,16 @@ export function MapPage() {
 
   const activeCount = points.filter((p) => p.active).length;
   const clientCount = new Set(points.map((p) => p.client_id)).size;
-  const selected = clientId !== '';
+  const selected = clientId !== '' && data?.client_id === clientId;
 
   const mapElementRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const markersRef = useRef<Map<string, MarkerEntry>>(new Map());
+
+  useEffect(() => {
+    setSelectedKey(null);
+  }, [clientId, days]);
 
   useEffect(() => {
     const element = mapElementRef.current;
@@ -146,6 +158,7 @@ export function MapPage() {
     const layer = layerRef.current;
     if (!map || !layer) return;
     layer.clearLayers();
+    markersRef.current.clear();
     if (points.length === 0) return;
 
     const coords: L.LatLngTuple[] = points.map((p) => [p.latitude, p.longitude]);
@@ -176,6 +189,7 @@ export function MapPage() {
     const bounds = L.latLngBounds([]);
     points.forEach((point, index) => {
       const coord: L.LatLngTuple = [point.latitude, point.longitude];
+      const key = pointKey(point, index);
       bounds.extend(coord);
       const classes = ['map-marker'];
       if (selected) {
@@ -186,6 +200,7 @@ export function MapPage() {
       if (point.active) classes.push('map-marker_active');
       const html = selected ? `<span>${index + 1}</span>` : '';
       const size = selected ? 30 : 16;
+      const sequence = selected ? index + 1 : undefined;
       const marker = L.marker(coord, {
         icon: L.divIcon({
           className: 'map-marker-wrap',
@@ -195,12 +210,20 @@ export function MapPage() {
         }),
         zIndexOffset: point.active ? 1000 : 0,
       });
-      marker.bindTooltip(buildTooltip(point, selected ? index + 1 : undefined), {
+      marker.bindTooltip(buildPointInfo(point, sequence), {
         direction: 'top',
         offset: [0, -size / 2],
         opacity: 1,
       });
+      marker.bindPopup(buildPointInfo(point, sequence), {
+        closeButton: true,
+        autoClose: true,
+        className: 'map-popup',
+      });
+      marker.on('click', () => setSelectedKey(key));
+      marker.on('popupclose', () => setSelectedKey((prev) => (prev === key ? null : prev)));
       marker.addTo(layer);
+      markersRef.current.set(key, { marker, active: point.active });
     });
 
     if (points.length === 1) {
@@ -212,11 +235,36 @@ export function MapPage() {
     return () => cancelAnimationFrame(frame);
   }, [points, selected]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    for (const [key, entry] of markersRef.current) {
+      const isSelected = key === selectedKey;
+      const element = entry.marker.getElement()?.querySelector('.map-marker');
+      element?.classList.toggle('map-marker_selected', isSelected);
+      entry.marker.setZIndexOffset(isSelected ? 3000 : entry.active ? 1000 : 0);
+    }
+    if (!selectedKey) return;
+    const entry = markersRef.current.get(selectedKey);
+    if (!entry) return;
+    if (!entry.marker.isPopupOpen()) {
+      entry.marker.openPopup();
+      map?.panTo(entry.marker.getLatLng(), { animate: true });
+    }
+  }, [selectedKey, points, selected]);
+
+  const focusPoint = (key: string) => {
+    setSelectedKey(key);
+    const entry = markersRef.current.get(key);
+    if (!entry) return;
+    entry.marker.openPopup();
+    mapRef.current?.panTo(entry.marker.getLatLng(), { animate: true });
+  };
+
   return (
     <div className="page map-page">
       <PageHeader
         title="Карта подключений"
-        description="География IP-адресов из истории подключений. Для выбранного клиента точки соединены линией в порядке первого появления."
+        description="Без выбранного клиента показано последнее подключение каждого клиента. Для выбранного клиента точки соединены линией в порядке первого появления."
       />
 
       <Card view="filled" padding="l" className="panel">
@@ -251,51 +299,69 @@ export function MapPage() {
           <div className="hint">Показаны последние {points.length} точек из {data.total}. Сузьте период или выберите клиента.</div>
         )}
 
-        {query.isLoading && <LoadingBlock text="Загрузка точек карты…" />}
-        {query.isError && <ErrorBlock error={query.error} onRetry={() => void query.refetch()} />}
-        {!query.isLoading && !query.isError && data && (
-          <>
-            {points.length === 0 ? (
-              <EmptyBlock
-                title="Нет точек для отображения"
-                description="За выбранный период нет IP с определёнными координатами. Загрузите или обновите базы GeoIP в настройках или измените фильтры."
-              />
-            ) : (
-              <div className={`map-layout${selected ? ' map-layout_with-side' : ''}`}>
-                <div
-                  ref={mapElementRef}
-                  className="map-canvas"
-                  role="region"
-                  aria-label="Карта расположения IP-адресов"
-                />
-                {selected && (
-                  <aside className="map-side" aria-label="Последовательность подключений">
-                    <h2 className="map-side__title">Последовательность</h2>
-                    <p className="hint">Номера совпадают с метками на карте. Активные IP выделены.</p>
-                    <ol className="map-sequence">
-                      {points.map((point, index) => (
-                        <li key={pointKey(point, index)} className={`map-sequence__item${point.active ? ' map-sequence__item_active' : ''}`}>
-                          <span className="map-sequence__num">{index + 1}</span>
-                          <div className="map-sequence__body">
-                            <div className="map-sequence__ip mono">{displayIp(point)}</div>
-                            <div className="map-sequence__meta">
-                              {pointGeo(point)}
-                              {point.asn ? ` · AS${point.asn}${point.operator ? ` ${point.operator}` : ''}` : ''}
-                            </div>
-                            <div className="map-sequence__time">
-                              {formatDateTime(point.first_seen)}
-                              {point.active ? ' · активен' : ''}
-                            </div>
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  </aside>
-                )}
+        <div className={`map-layout${selected && points.length > 0 ? ' map-layout_with-side' : ''}`}>
+          <div className="map-stage">
+            <div
+              ref={mapElementRef}
+              className="map-canvas"
+              role="region"
+              aria-label="Карта расположения IP-адресов"
+            />
+            {query.isLoading && (
+              <div className="map-overlay">
+                <LoadingBlock text="Загрузка точек карты…" />
               </div>
             )}
-          </>
-        )}
+            {query.isError && (
+              <div className="map-overlay">
+                <ErrorBlock error={query.error} onRetry={() => void query.refetch()} />
+              </div>
+            )}
+            {!query.isLoading && !query.isError && data && points.length === 0 && (
+              <div className="map-overlay">
+                <EmptyBlock
+                  title="Нет точек для отображения"
+                  description="За выбранный период нет IP с определёнными координатами. Загрузите или обновите базы GeoIP в настройках или измените фильтры."
+                />
+              </div>
+            )}
+          </div>
+          {selected && points.length > 0 && (
+            <aside className="map-side" aria-label="Последовательность подключений">
+              <h2 className="map-side__title">Последовательность</h2>
+              <p className="hint">Номера совпадают с метками на карте. Нажмите на адрес, чтобы выделить точку. Активные IP выделены.</p>
+              <ol className="map-sequence">
+                {points.map((point, index) => {
+                  const key = pointKey(point, index);
+                  const isSelected = selectedKey === key;
+                  return (
+                    <li key={key}>
+                      <button
+                        type="button"
+                        className={`map-sequence__item${point.active ? ' map-sequence__item_active' : ''}${isSelected ? ' map-sequence__item_selected' : ''}`}
+                        aria-pressed={isSelected}
+                        onClick={() => focusPoint(key)}
+                      >
+                        <span className="map-sequence__num">{index + 1}</span>
+                        <span className="map-sequence__body">
+                          <span className="map-sequence__ip mono">{displayIp(point)}</span>
+                          <span className="map-sequence__meta">
+                            {pointGeo(point)}
+                            {point.asn ? ` · AS${point.asn}${point.operator ? ` ${point.operator}` : ''}` : ''}
+                          </span>
+                          <span className="map-sequence__time">
+                            {formatDateTime(point.first_seen)}
+                            {point.active ? ' · активен' : ''}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </aside>
+          )}
+        </div>
       </Card>
     </div>
   );

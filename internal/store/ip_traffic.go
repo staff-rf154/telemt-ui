@@ -390,41 +390,13 @@ type MapClient struct {
 	Points   int
 }
 
-// ListMapPoints returns recent geolocated IPs.
+// ListMapPoints returns the latest geolocated IP for each client.
 func (s *Store) ListMapPoints(ctx context.Context, limit int) ([]MapPoint, error) {
 	points, _, err := s.ListMapPointsFiltered(ctx, "", time.Time{}, limit)
 	return points, err
 }
 
-// ListMapPointsFiltered returns geolocated IPs filtered by client and period.
-func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, since time.Time, limit int) ([]MapPoint, int, error) {
-	if limit <= 0 || limit > 10000 {
-		limit = 5000
-	}
-	where := ` WHERE h.latitude IS NOT NULL AND h.longitude IS NOT NULL`
-	args := make([]any, 0, 3)
-	if !since.IsZero() {
-		where += ` AND h.last_seen >= ?`
-		args = append(args, since.UTC().Unix())
-	}
-	if clientID != "" {
-		where += ` AND h.client_id = ?`
-		args = append(args, clientID)
-	}
-	from := ` FROM ip_history h JOIN clients c ON c.id = h.client_id` + where
-
-	var total int
-	if err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*)`+from, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, ''), COALESCE(h.country_name, ''),
-		        COALESCE(h.asn, 0), COALESCE(h.operator, ''), h.latitude, h.longitude, h.first_seen, h.last_seen`+
-			from+` ORDER BY h.first_seen ASC, h.last_seen ASC, h.ip ASC LIMIT ?`,
-		append(args, limit)...)
-	if err != nil {
-		return nil, 0, err
-	}
+func scanMapPoints(rows *sql.Rows) ([]MapPoint, error) {
 	defer rows.Close()
 	var out []MapPoint
 	for rows.Next() {
@@ -435,7 +407,7 @@ func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, sinc
 		)
 		if err := rows.Scan(&p.ClientID, &p.Username, &p.IP, &p.CountryCode, &p.CountryName,
 			&p.ASN, &p.Operator, &lat, &lon, &first, &last); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		p.Latitude = nullFloat64Ptr(lat)
 		p.Longitude = nullFloat64Ptr(lon)
@@ -443,7 +415,69 @@ func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, sinc
 		p.LastSeen = time.Unix(last, 0).UTC()
 		out = append(out, p)
 	}
-	return out, total, rows.Err()
+	return out, rows.Err()
+}
+
+// ListMapPointsFiltered returns geolocated IPs filtered by client and period.
+// Without a client it returns only the latest point per client; with a client
+// it returns the full connection history ordered by first_seen.
+func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, since time.Time, limit int) ([]MapPoint, int, error) {
+	if limit <= 0 || limit > 10000 {
+		limit = 5000
+	}
+	where := ` WHERE h.latitude IS NOT NULL AND h.longitude IS NOT NULL`
+	args := make([]any, 0, 3)
+	if !since.IsZero() {
+		where += ` AND h.last_seen >= ?`
+		args = append(args, since.UTC().Unix())
+	}
+	if clientID == "" {
+		var total int
+		if err := s.reader.QueryRowContext(ctx,
+			`SELECT COUNT(DISTINCT h.client_id) FROM ip_history h JOIN clients c ON c.id = h.client_id`+where,
+			args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		inner := `SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, '') AS country_code,
+		        COALESCE(h.country_name, '') AS country_name, COALESCE(h.asn, 0) AS asn,
+		        COALESCE(h.operator, '') AS operator, h.latitude, h.longitude, h.first_seen, h.last_seen,
+		        ROW_NUMBER() OVER (PARTITION BY h.client_id ORDER BY h.last_seen DESC, h.first_seen DESC, h.ip DESC) AS rn
+		 FROM ip_history h JOIN clients c ON c.id = h.client_id` + where
+		query := `SELECT client_id, username, ip, country_code, country_name, asn, operator,
+		        latitude, longitude, first_seen, last_seen
+		 FROM (` + inner + `) sub WHERE sub.rn = 1
+		 ORDER BY sub.last_seen DESC, sub.username ASC, sub.ip ASC LIMIT ?`
+		rows, err := s.reader.QueryContext(ctx, query, append(append([]any{}, args...), limit)...)
+		if err != nil {
+			return nil, 0, err
+		}
+		out, err := scanMapPoints(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		return out, total, nil
+	}
+	where += ` AND h.client_id = ?`
+	args = append(args, clientID)
+	from := ` FROM ip_history h JOIN clients c ON c.id = h.client_id` + where
+
+	var total int
+	if err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*)`+from, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, ''), COALESCE(h.country_name, ''),
+		        COALESCE(h.asn, 0), COALESCE(h.operator, ''), h.latitude, h.longitude, h.first_seen, h.last_seen`+
+			from+` ORDER BY h.first_seen ASC, h.last_seen ASC, h.ip ASC LIMIT ?`,
+		append(append([]any{}, args...), limit)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := scanMapPoints(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 // ListMapClients returns clients that have geolocated IPs; Points is counted
