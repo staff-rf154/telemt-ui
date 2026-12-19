@@ -78,10 +78,10 @@ export const api = {
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 };
 
-export async function uploadForm<T>(path: string, files: Record<string, File>): Promise<T> {
+export async function uploadForm<T>(path: string, files: Record<string, File | string>): Promise<T> {
   const form = new FormData();
-  for (const [field, file] of Object.entries(files)) {
-    form.append(field, file);
+  for (const [field, value] of Object.entries(files)) {
+    form.append(field, value);
   }
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (csrfToken) {

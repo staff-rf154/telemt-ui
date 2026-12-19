@@ -11,6 +11,7 @@ import {
   Megaphone,
   Moon,
   Person,
+  MapPin,
   Persons,
   Sliders,
   Sun,
@@ -32,6 +33,7 @@ type MenuEntry = {
 
 const menu: MenuEntry[] = [
   { id: 'clients', title: 'Клиенты', path: '/', icon: Persons },
+  { id: 'map', title: 'Карта', path: '/map', icon: MapPin },
   { id: 'config', title: 'Конфигурация telemt', path: '/config', icon: Sliders },
   { id: 'sponsors', title: 'Спонсоры', path: '/sponsors', icon: Megaphone },
   { id: 'audit', title: 'Аудит', path: '/audit', icon: ListCheck, adminOnly: true },

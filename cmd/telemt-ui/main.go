@@ -182,7 +182,8 @@ func serve(logger *log.Logger) error {
 	} else {
 		ctl = container.New("", "")
 	}
-	geoResolver := geo.New(cfg.GeoIPCity, cfg.GeoIPASN, logger.Printf)
+	geoCityPath, geoASNPath := geo.ResolvePaths(cfg.GeoIPDir, cfg.GeoIPCity, cfg.GeoIPASN)
+	geoResolver := geo.New(geoCityPath, geoASNPath, logger.Printf)
 	m := metrics.New()
 	hooks := webhook.New(st, secrets, m, logger)
 	coll := collector.New(st, telemtClient, geoResolver, m, logger, cfg.CollectInterval)

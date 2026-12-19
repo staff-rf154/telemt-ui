@@ -147,6 +147,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/settings/tls", s.requireAuth(s.handleGetTLSSettings))
 	mux.Handle("PUT /api/settings/tls", s.requireAdmin(s.handleSetTLSSettings))
 	mux.Handle("POST /api/settings/tls/upload", s.requireAdmin(s.handleUploadTLS))
+	mux.Handle("GET /api/settings/geoip", s.requireAuth(s.handleGetGeoIP))
+	mux.Handle("POST /api/settings/geoip/upload", s.requireAdmin(s.handleUploadGeoIP))
+
+	mux.Handle("GET /api/map/points", s.requireAuth(s.handleMapPoints))
 
 	mux.Handle("GET /api/telemt/status", s.requireAuth(s.handleTelemtStatus))
 	mux.Handle("POST /api/telemt/restart", s.requireAdmin(s.handleTelemtRestart))

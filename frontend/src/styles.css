@@ -1390,3 +1390,259 @@ code,
     max-width: 100%;
   }
 }
+
+/* GeoIP settings */
+.geoip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.geoip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--g-color-line-generic);
+  border-radius: 12px;
+}
+
+.geoip-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.geoip-card__title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.geoip-card__details {
+  margin: 0;
+}
+
+.geoip-card__path dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .geoip-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Map page */
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.map-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  flex: 1 1 220px;
+  max-width: 320px;
+}
+
+.map-filter__label {
+  font-size: 12px;
+  color: var(--g-color-text-secondary);
+}
+
+.map-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.map-layout_with-side {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.map-canvas {
+  height: min(68vh, 640px);
+  min-height: 380px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--g-color-line-generic);
+  background: #dfe8ef;
+}
+
+.map-side {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-side__title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.map-sequence {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(68vh, 552px);
+  overflow: auto;
+}
+
+.map-sequence__item {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--g-color-line-generic);
+  border-radius: 10px;
+}
+
+.map-sequence__item_active {
+  border-color: #2fa84f;
+  background: rgba(47, 168, 79, 0.08);
+}
+
+.map-sequence__num {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--g-color-base-brand);
+  color: var(--g-color-text-brand-contrast, #fff);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.map-sequence__item_active .map-sequence__num {
+  background: #2fa84f;
+}
+
+.map-sequence__body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.map-sequence__ip {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.map-sequence__meta,
+.map-sequence__time {
+  font-size: 12px;
+  color: var(--g-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.map-marker-wrap,
+.map-arrow {
+  background: transparent;
+  border: none;
+}
+
+.map-marker {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.map-marker_number {
+  background: #1976d2;
+}
+
+.map-marker_dot {
+  background: #1976d2;
+}
+
+.map-marker_active {
+  background: #2fa84f;
+  box-shadow: 0 0 0 4px rgba(47, 168, 79, 0.28), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.map-arrow span {
+  display: block;
+  width: 18px;
+  height: 18px;
+  color: #ef6c00;
+  font-size: 16px;
+  line-height: 18px;
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.map-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 210px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.map-tooltip__title {
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+
+.map-tooltip__row {
+  display: flex;
+  gap: 6px;
+}
+
+.map-tooltip__label {
+  color: #666;
+  flex: none;
+  min-width: 38px;
+}
+
+.map-tooltip__active {
+  margin-top: 4px;
+  color: #1b7f3a;
+  font-weight: 600;
+}
+
+@media (max-width: 960px) {
+  .map-layout_with-side {
+    grid-template-columns: 1fr;
+  }
+
+  .map-canvas {
+    height: 55vh;
+  }
+
+  .map-sequence {
+    max-height: 280px;
+  }
+
+  .map-summary {
+    margin-left: 0;
+  }
+}

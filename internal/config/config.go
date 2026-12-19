@@ -32,6 +32,7 @@ type Config struct {
 
 	GeoIPCity string
 	GeoIPASN  string
+	GeoIPDir  string
 	LogLevel  string
 
 	TelemtAPIURL        string
@@ -68,6 +69,7 @@ func Load() (*Config, error) {
 		TelemtRestartTimeout: envDuration("TELEMT_UI_TELEMT_RESTART_TIMEOUT", "TGADMIN_TELEMT_RESTART_TIMEOUT", 60*time.Second),
 		GeoIPCity:            env("TELEMT_UI_GEOIP_CITY", "TGADMIN_GEOIP_CITY", ""),
 		GeoIPASN:             env("TELEMT_UI_GEOIP_ASN", "TGADMIN_GEOIP_ASN", ""),
+		GeoIPDir:             env("TELEMT_UI_GEOIP_DIR", "TGADMIN_GEOIP_DIR", "/var/lib/telemt-ui/geoip"),
 		LogLevel:             env("TELEMT_UI_LOG_LEVEL", "TGADMIN_LOG_LEVEL", "info"),
 		TelemtAPIURL:         env("TELEMT_API_URL", "", "http://telemt:9091"),
 		TelemtAPIToken:       env("TELEMT_API_TOKEN", "", ""),

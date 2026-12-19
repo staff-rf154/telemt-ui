@@ -494,3 +494,58 @@ export interface TLSSettingsUpdateResponse {
   restart_required: boolean;
   settings: TLSSettingsResponse;
 }
+
+export interface GeoIPDatabaseStatus {
+  loaded: boolean;
+  path: string;
+  size: number;
+  updated_at?: string;
+  database_type?: string;
+}
+
+export interface GeoIPStatusResponse {
+  available: boolean;
+  build_time?: string;
+  city: GeoIPDatabaseStatus;
+  asn: GeoIPDatabaseStatus;
+}
+
+export interface GeoIPUploadResponse {
+  ok: boolean;
+  kind: 'city' | 'asn';
+  database_type: string;
+  enriched: number;
+  settings: GeoIPStatusResponse;
+  warning?: string;
+}
+
+export interface MapPoint {
+  client_id: string;
+  username: string;
+  ip?: string;
+  ip_hidden?: boolean;
+  country_code?: string;
+  country_name?: string;
+  asn?: number;
+  operator?: string;
+  latitude: number;
+  longitude: number;
+  first_seen: string;
+  last_seen: string;
+  active: boolean;
+}
+
+export interface MapClientOption {
+  id: string;
+  username: string;
+  points: number;
+}
+
+export interface MapPointsResponse {
+  points: MapPoint[];
+  clients: MapClientOption[];
+  total: number;
+  truncated: boolean;
+  days: number;
+  client_id?: string;
+}

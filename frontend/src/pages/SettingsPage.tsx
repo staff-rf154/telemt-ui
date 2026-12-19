@@ -4,14 +4,16 @@ import { PageHeader } from '../components/PageHeader';
 import { ConnectionSection } from './settings/ConnectionSection';
 import { BackupsSection } from './settings/BackupsSection';
 import { TLSSection } from './settings/TLSSection';
+import { GeoIPSection } from './settings/GeoIPSection';
 import { UsersSection } from './settings/UsersSection';
 
-type Tab = 'connection' | 'backups' | 'tls' | 'users';
+type Tab = 'connection' | 'backups' | 'tls' | 'geoip' | 'users';
 
 const allTabs: Array<{ id: Tab; title: string; adminOnly: boolean }> = [
   { id: 'connection', title: 'Подключение', adminOnly: false },
   { id: 'backups', title: 'Резервные копии', adminOnly: false },
   { id: 'tls', title: 'Сертификат', adminOnly: false },
+  { id: 'geoip', title: 'GeoIP', adminOnly: true },
   { id: 'users', title: 'Пользователи', adminOnly: true },
 ];
 
@@ -24,7 +26,7 @@ export function SettingsPage() {
     <div className="page">
       <PageHeader
         title="Настройки"
-        description="Подключение к telemt, публичные ссылки, резервные копии, сертификат панели и пользователи."
+        description="Подключение к telemt, публичные ссылки, резервные копии, сертификат панели, базы GeoIP и пользователи."
         crumbs={[{ label: 'Главная' }, { label: 'Настройки' }]}
       />
 
@@ -49,6 +51,7 @@ export function SettingsPage() {
         {tab === 'connection' && <ConnectionSection />}
         {tab === 'backups' && <BackupsSection />}
         {tab === 'tls' && <TLSSection />}
+        {tab === 'geoip' && <GeoIPSection />}
         {tab === 'users' && <UsersSection />}
       </div>
     </div>

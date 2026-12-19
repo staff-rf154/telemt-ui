@@ -14,6 +14,7 @@ import { ClientPage } from './pages/ClientPage';
 import { TelemtConfigPage } from './pages/TelemtConfigPage';
 import { AuditPage } from './pages/AuditPage';
 import { SponsorsPage } from './pages/SponsorsPage';
+import { MapPage } from './pages/MapPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
 
@@ -81,6 +82,7 @@ function AppRoutes() {
         <Route path="/config" element={<TelemtConfigPage />} />
         <Route path="/sponsors" element={<SponsorsPage />} />
         <Route path="/audit" element={<AuditPage />} />
+        <Route path="/map" element={<MapPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/profile" element={<ProfilePage />} />
       </Route>

@@ -375,44 +375,190 @@ type MapPoint struct {
 	IP          string
 	CountryCode string
 	CountryName string
+	ASN         int64
 	Operator    string
 	Latitude    *float64
 	Longitude   *float64
+	FirstSeen   time.Time
 	LastSeen    time.Time
+}
+
+// MapClient is a client with geolocated IPs in the selected period.
+type MapClient struct {
+	ID       string
+	Username string
+	Points   int
 }
 
 // ListMapPoints returns recent geolocated IPs.
 func (s *Store) ListMapPoints(ctx context.Context, limit int) ([]MapPoint, error) {
+	points, _, err := s.ListMapPointsFiltered(ctx, "", time.Time{}, limit)
+	return points, err
+}
+
+// ListMapPointsFiltered returns geolocated IPs filtered by client and period.
+func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, since time.Time, limit int) ([]MapPoint, int, error) {
 	if limit <= 0 || limit > 10000 {
 		limit = 5000
 	}
+	where := ` WHERE h.latitude IS NOT NULL AND h.longitude IS NOT NULL`
+	args := make([]any, 0, 3)
+	if !since.IsZero() {
+		where += ` AND h.last_seen >= ?`
+		args = append(args, since.UTC().Unix())
+	}
+	if clientID != "" {
+		where += ` AND h.client_id = ?`
+		args = append(args, clientID)
+	}
+	from := ` FROM ip_history h JOIN clients c ON c.id = h.client_id` + where
+
+	var total int
+	if err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*)`+from, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	rows, err := s.reader.QueryContext(ctx,
 		`SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, ''), COALESCE(h.country_name, ''),
-		        COALESCE(h.operator, ''), h.latitude, h.longitude, h.last_seen
-		 FROM ip_history h JOIN clients c ON c.id = h.client_id
-		 WHERE h.latitude IS NOT NULL AND h.longitude IS NOT NULL
-		 ORDER BY h.last_seen DESC LIMIT ?`, limit)
+		        COALESCE(h.asn, 0), COALESCE(h.operator, ''), h.latitude, h.longitude, h.first_seen, h.last_seen`+
+			from+` ORDER BY h.first_seen ASC, h.last_seen ASC, h.ip ASC LIMIT ?`,
+		append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []MapPoint
 	for rows.Next() {
 		var (
-			p    MapPoint
-			lat  sql.NullFloat64
-			lon  sql.NullFloat64
-			seen int64
+			p           MapPoint
+			lat, lon    sql.NullFloat64
+			first, last int64
 		)
-		if err := rows.Scan(&p.ClientID, &p.Username, &p.IP, &p.CountryCode, &p.CountryName, &p.Operator, &lat, &lon, &seen); err != nil {
-			return nil, err
+		if err := rows.Scan(&p.ClientID, &p.Username, &p.IP, &p.CountryCode, &p.CountryName,
+			&p.ASN, &p.Operator, &lat, &lon, &first, &last); err != nil {
+			return nil, 0, err
 		}
 		p.Latitude = nullFloat64Ptr(lat)
 		p.Longitude = nullFloat64Ptr(lon)
-		p.LastSeen = time.Unix(seen, 0).UTC()
+		p.FirstSeen = time.Unix(first, 0).UTC()
+		p.LastSeen = time.Unix(last, 0).UTC()
 		out = append(out, p)
 	}
+	return out, total, rows.Err()
+}
+
+// ListMapClients returns clients that have geolocated IPs; Points is counted
+// for the selected period (all time when since is zero).
+func (s *Store) ListMapClients(ctx context.Context, since time.Time) ([]MapClient, error) {
+	var args []any
+	countExpr := `COUNT(*)`
+	if !since.IsZero() {
+		countExpr = `SUM(CASE WHEN h.last_seen >= ? THEN 1 ELSE 0 END)`
+		args = append(args, since.UTC().Unix())
+	}
+	query := `SELECT h.client_id, c.username, ` + countExpr + `
+		FROM ip_history h JOIN clients c ON c.id = h.client_id
+		WHERE h.latitude IS NOT NULL AND h.longitude IS NOT NULL
+		GROUP BY h.client_id, c.username ORDER BY c.username ASC`
+	rows, err := s.reader.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MapClient
+	for rows.Next() {
+		var item MapClient
+		if err := rows.Scan(&item.ID, &item.Username, &item.Points); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
 	return out, rows.Err()
+}
+
+// RefreshIPGeo re-resolves geolocation for all IPs already stored in history.
+func (s *Store) RefreshIPGeo(ctx context.Context, lookup func(string) GeoInfo) (int, error) {
+	if lookup == nil {
+		return 0, nil
+	}
+	rows, err := s.reader.QueryContext(ctx, `SELECT DISTINCT ip FROM ip_history WHERE ip <> '' ORDER BY ip`)
+	if err != nil {
+		return 0, err
+	}
+	type update struct {
+		ip string
+		g  GeoInfo
+	}
+	var updates []update
+	for rows.Next() {
+		var ip string
+		if err := rows.Scan(&ip); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		g := lookup(ip)
+		if g.CountryCode == "" && g.CountryName == "" && g.ASN == 0 && g.Operator == "" && g.Latitude == nil && g.Longitude == nil {
+			continue
+		}
+		updates = append(updates, update{ip: ip, g: g})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(updates) == 0 {
+		return 0, nil
+	}
+
+	now := time.Now().UTC().Unix()
+	err = s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
+		histStmt, err := tx.PrepareContext(ctx,
+			`UPDATE ip_history SET
+			   country_code = COALESCE(NULLIF(?, ''), country_code),
+			   country_name = COALESCE(NULLIF(?, ''), country_name),
+			   asn = CASE WHEN ? > 0 THEN ? ELSE asn END,
+			   operator = COALESCE(NULLIF(?, ''), operator),
+			   latitude = COALESCE(?, latitude),
+			   longitude = COALESCE(?, longitude)
+			 WHERE ip = ?`)
+		if err != nil {
+			return err
+		}
+		defer histStmt.Close()
+		geoStmt, err := tx.PrepareContext(ctx,
+			`INSERT INTO ip_geo (ip, country_code, country_name, asn, operator, latitude, longitude, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(ip) DO UPDATE SET
+			   country_code = COALESCE(NULLIF(excluded.country_code, ''), ip_geo.country_code),
+			   country_name = COALESCE(NULLIF(excluded.country_name, ''), ip_geo.country_name),
+			   asn = CASE WHEN excluded.asn > 0 THEN excluded.asn ELSE ip_geo.asn END,
+			   operator = COALESCE(NULLIF(excluded.operator, ''), ip_geo.operator),
+			   latitude = COALESCE(excluded.latitude, ip_geo.latitude),
+			   longitude = COALESCE(excluded.longitude, ip_geo.longitude),
+			   updated_at = excluded.updated_at`)
+		if err != nil {
+			return err
+		}
+		defer geoStmt.Close()
+		for _, item := range updates {
+			g := item.g
+			if _, err := histStmt.ExecContext(ctx,
+				g.CountryCode, g.CountryName, g.ASN, g.ASN, g.Operator,
+				nullFloat64(g.Latitude), nullFloat64(g.Longitude), item.ip); err != nil {
+				return err
+			}
+			if _, err := geoStmt.ExecContext(ctx,
+				item.ip, nullString(g.CountryCode), nullString(g.CountryName), nullASN(g.ASN),
+				nullString(g.Operator), nullFloat64(g.Latitude), nullFloat64(g.Longitude), now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(updates), nil
 }
 
 // CountNewCountries counts distinct non-local countries first seen since a time.

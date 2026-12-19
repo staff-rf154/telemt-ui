@@ -105,10 +105,25 @@ IP берётся из `RemoteAddr`. Если запрос пришёл с до�
 | GET | `/api/settings/tls` | вход | `{mode, cert_path, key_path, source, cert?}` |
 | PUT | `/api/settings/tls` | admin | `{mode}` → `{ok, restart_required, settings}` |
 | POST | `/api/settings/tls/upload` | admin | multipart `cert`, `key` → `{ok, restart_required, settings}` |
+| GET | `/api/settings/geoip` | вход | `{available, build_time?, city, asn}` — статус баз GeoIP |
+| POST | `/api/settings/geoip/upload` | admin | multipart `kind=city\|asn`, `file` (`.mmdb`, до 300 МиБ) → `{ok, kind, database_type, enriched, settings, warning?}` |
+| GET | `/api/map/points` | вход | `?client_id=&days=30` → `{points, clients, total, truncated, days, client_id?}` |
 
 `mode` для TLS: `none`, `selfsigned`, `custom`. Режим из БД важнее env
 (`TELEMT_UI_TLS_CERT/KEY`); `cert` — subject/issuer/SAN/сроки/fingerprint.
 Смена режима и загрузка вызывают перезапуск панели.
+
+GeoIP: `city` и `asn` в статусе — `{loaded, path, size, updated_at?, database_type?}`.
+Загруженный файл проверяется maxminddb, атомарно заменяется в
+`TELEMT_UI_GEOIP_DIR` (по умолчанию `/var/lib/telemt-ui/geoip`), резолвер
+перезагружается сразу, а накопленные строки `ip_history` обогащаются
+(`enriched` — число обновлённых IP); перезапуск панели не требуется.
+`GET /api/map/points` возвращает точки с координатами, отсортированные по
+`first_seen`, клиентов для фильтра, `active` по live-статистике telemt;
+`days=0` — всё время, максимум 5000 точек (`truncated`). Для viewer без права
+показа IP поля `ip`/`ip_hidden` скрывают адрес. Поля точки: `client_id`,
+`username`, `ip?`, `ip_hidden?`, `country_code?`, `country_name?`, `asn?`,
+`operator?`, `latitude`, `longitude`, `first_seen`, `last_seen`, `active`.
 
 Источники ссылок: `ui` → `env` → `telemt` → автоопределение. `preview` отдаётся
 только администратору.

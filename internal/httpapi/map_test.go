@@ -1,0 +1,150 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/staff-rf154/telemt-ui/internal/store"
+	"github.com/staff-rf154/telemt-ui/internal/telemtclient"
+)
+
+func ptrFloat(v float64) *float64 { return &v }
+
+func TestHandleMapPointsFilterOrderAndActive(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	ctx := context.Background()
+
+	alice, err := srv.store.CreateClient(ctx, store.Client{Username: "alice", Enabled: true})
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	bob, err := srv.store.CreateClient(ctx, store.Client{Username: "bob", Enabled: true})
+	if err != nil {
+		t.Fatalf("create bob: %v", err)
+	}
+	now := time.Now().UTC()
+	first := now.Add(-48 * time.Hour)
+	second := now.Add(-24 * time.Hour)
+	old := now.Add(-40 * 24 * time.Hour)
+	records := []store.IPRecord{
+		{ClientID: alice.ID, IP: "203.0.113.20", CountryCode: "DE", CountryName: "Германия", ASN: 64500, Operator: "Second", Latitude: ptrFloat(52.5), Longitude: ptrFloat(13.4), FirstSeen: second, LastSeen: second},
+		{ClientID: alice.ID, IP: "203.0.113.10", CountryCode: "RU", CountryName: "Россия", ASN: 64501, Operator: "First", Latitude: ptrFloat(55.7), Longitude: ptrFloat(37.6), FirstSeen: first, LastSeen: now},
+		{ClientID: alice.ID, IP: "203.0.113.30", CountryCode: "FR", CountryName: "Франция", Latitude: ptrFloat(48.8), Longitude: ptrFloat(2.3), FirstSeen: old, LastSeen: old},
+		{ClientID: bob.ID, IP: "198.51.100.1", CountryCode: "US", CountryName: "США", Latitude: ptrFloat(40.7), Longitude: ptrFloat(-74.0), FirstSeen: first, LastSeen: second},
+		{ClientID: alice.ID, IP: "203.0.113.99", CountryCode: "RU", FirstSeen: first, LastSeen: first},
+	}
+	for _, rec := range records {
+		if err := srv.store.UpsertIPHistory(ctx, rec); err != nil {
+			t.Fatalf("upsert %s: %v", rec.IP, err)
+		}
+	}
+
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"data":[{"username":"alice","active_unique_ips":1,"active_unique_ips_list":["203.0.113.10"]}]}`))
+	}))
+	defer fake.Close()
+	srv.telemt = telemtclient.New(fake.URL, "token", time.Second)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/map/points?client_id="+alice.ID+"&days=7", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	srv.handleMapPoints(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp mapPointsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Total != 2 || len(resp.Points) != 2 || resp.Truncated {
+		t.Fatalf("unexpected total/points: %+v", resp)
+	}
+	if resp.Points[0].IP != "203.0.113.10" || resp.Points[1].IP != "203.0.113.20" {
+		t.Fatalf("points not ordered by first_seen: %+v", resp.Points)
+	}
+	if !resp.Points[0].Active || resp.Points[1].Active {
+		t.Fatalf("active flags: %+v", resp.Points)
+	}
+	if resp.Points[0].ASN != 64501 || resp.Points[0].Operator != "First" {
+		t.Fatalf("asn/operator missing: %+v", resp.Points[0])
+	}
+	if resp.Days != 7 || resp.ClientID != alice.ID {
+		t.Fatalf("meta mismatch: %+v", resp)
+	}
+	if len(resp.Clients) != 2 {
+		t.Fatalf("clients = %+v", resp.Clients)
+	}
+	for _, c := range resp.Clients {
+		if c.ID == alice.ID && c.Points != 2 {
+			t.Fatalf("alice points in period = %d, want 2", c.Points)
+		}
+	}
+
+	allReq := httptest.NewRequest(http.MethodGet, "/api/map/points?days=0", nil)
+	allReq = allReq.WithContext(context.WithValue(allReq.Context(), ctxUser, store.User{Role: "admin"}))
+	allRec := httptest.NewRecorder()
+	srv.handleMapPoints(allRec, allReq)
+	if allRec.Code != http.StatusOK {
+		t.Fatalf("all status = %d, body = %s", allRec.Code, allRec.Body.String())
+	}
+	var allResp mapPointsResponse
+	if err := json.Unmarshal(allRec.Body.Bytes(), &allResp); err != nil {
+		t.Fatalf("decode all: %v", err)
+	}
+	if allResp.Total != 4 || len(allResp.Points) != 4 {
+		t.Fatalf("all points: total=%d len=%d", allResp.Total, len(allResp.Points))
+	}
+}
+
+func TestHandleMapPointsViewerHidesIP(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	ctx := context.Background()
+
+	client, err := srv.store.CreateClient(ctx, store.Client{Username: "alice", Enabled: true})
+	if err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+	if err := srv.store.UpsertIPHistory(ctx, store.IPRecord{
+		ClientID: client.ID, IP: "203.0.113.10", CountryCode: "RU",
+		Latitude: ptrFloat(55.7), Longitude: ptrFloat(37.6),
+	}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/map/points", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "viewer"}))
+	rec := httptest.NewRecorder()
+	srv.handleMapPoints(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp mapPointsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Points) != 1 {
+		t.Fatalf("points = %+v", resp.Points)
+	}
+	if resp.Points[0].IP != "" || !resp.Points[0].IPHidden {
+		t.Fatalf("viewer must not receive IP: %+v", resp.Points[0])
+	}
+}
+
+func TestHandleMapPointsInvalidDays(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	req := httptest.NewRequest(http.MethodGet, "/api/map/points?days=-1", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	srv.handleMapPoints(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
