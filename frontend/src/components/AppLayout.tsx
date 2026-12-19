@@ -8,6 +8,7 @@ import {
   Bars,
   Gear,
   ListCheck,
+  Megaphone,
   Moon,
   Person,
   Persons,
@@ -32,6 +33,7 @@ type MenuEntry = {
 const menu: MenuEntry[] = [
   { id: 'clients', title: 'Клиенты', path: '/', icon: Persons },
   { id: 'config', title: 'Конфигурация telemt', path: '/config', icon: Sliders },
+  { id: 'sponsors', title: 'Спонсоры', path: '/sponsors', icon: Megaphone },
   { id: 'audit', title: 'Аудит', path: '/audit', icon: ListCheck, adminOnly: true },
   { id: 'settings', title: 'Настройки', path: '/settings', icon: Gear },
   { id: 'profile', title: 'Профиль', path: '/profile', icon: Person },

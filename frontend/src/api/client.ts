@@ -78,9 +78,11 @@ export const api = {
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 };
 
-export async function uploadFile<T>(path: string, file: File, field = 'file'): Promise<T> {
+export async function uploadForm<T>(path: string, files: Record<string, File>): Promise<T> {
   const form = new FormData();
-  form.append(field, file);
+  for (const [field, file] of Object.entries(files)) {
+    form.append(field, file);
+  }
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (csrfToken) {
     headers['X-CSRF-Token'] = csrfToken;
@@ -101,6 +103,10 @@ export async function uploadFile<T>(path: string, file: File, field = 'file'): P
     throw new ApiError(response.status, payload);
   }
   return (await response.json()) as T;
+}
+
+export async function uploadFile<T>(path: string, file: File, field = 'file'): Promise<T> {
+  return uploadForm<T>(path, { [field]: file });
 }
 
 export async function downloadFile(path: string) {

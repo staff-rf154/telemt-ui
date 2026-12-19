@@ -79,6 +79,10 @@ export interface Client {
   operator?: string;
   unique_ips: number;
   traffic_today: number;
+  traffic_total: number;
+  current_connections: number | null;
+  active_unique_ips: number | null;
+  active_ips?: string[];
 }
 
 export interface ClientListResponse {
@@ -89,6 +93,7 @@ export interface ClientListResponse {
   clients_total: number;
   clients_enabled: number;
   traffic_total: number;
+  traffic_today_total: number;
 }
 
 export interface ClientImportRow {
@@ -119,6 +124,7 @@ export interface ClientBody {
 
 export interface ClientIP {
   ip?: string;
+  active?: boolean;
   country_code: string;
   country_name: string;
   asn: number;
@@ -375,4 +381,116 @@ export interface TOTPSetupResponse {
   secret: string;
   otpauth_url: string;
   recovery_codes: string[];
+}
+
+export interface SponsorApplyResult {
+  applied: number;
+  assignments: number;
+  global_applied: boolean;
+  restart_required: boolean;
+  warnings?: string[];
+  errors?: string[];
+}
+
+export interface Sponsor {
+  id: string;
+  name: string;
+  ad_tag: string;
+  channel: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+  apply?: SponsorApplyResult;
+}
+
+export interface SponsorSettings {
+  enabled: boolean;
+  interval_secs: number;
+  global_ad_tag: string;
+  use_middle_proxy: boolean;
+  apply_to_telemt: boolean;
+  last_rotated_at?: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface SponsorSettingsResponse {
+  settings: SponsorSettings;
+  applied: boolean;
+  restart_required: boolean;
+  warnings?: string[];
+}
+
+export interface SponsorAssignment {
+  client_id: string;
+  username: string;
+  sponsor_id: string;
+  sponsor_name: string;
+  ad_tag: string;
+  assigned_at: string;
+  until_at?: string;
+}
+
+export interface SponsorImpression {
+  day: string;
+  sponsor_id: string;
+  sponsor_name: string;
+  client_id: string;
+  username: string;
+  impressions: number;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface SponsorStat {
+  sponsor_id: string;
+  sponsor_name: string;
+  today: number;
+  all_time: number;
+}
+
+export interface SponsorStatsResponse {
+  day: string;
+  today: number;
+  all_time: number;
+  active_assignments: number;
+  enabled_sponsors: number;
+  per_sponsor: SponsorStat[];
+}
+
+export interface RotationResult {
+  rotated: boolean;
+  assignments: number;
+  applied: number;
+  warnings?: string[];
+  errors?: string[];
+  last_rotated_at: string;
+}
+
+export type TLSMode = 'none' | 'selfsigned' | 'custom';
+
+export interface TLSCertInfo {
+  subject: string;
+  issuer: string;
+  dns_names: string[];
+  ip_addresses: string[];
+  not_before: string;
+  not_after: string;
+  fingerprint_sha256: string;
+  self_signed: boolean;
+  expired: boolean;
+}
+
+export interface TLSSettingsResponse {
+  mode: TLSMode;
+  cert_path: string;
+  key_path: string;
+  source: 'db' | 'env' | 'none';
+  cert?: TLSCertInfo;
+}
+
+export interface TLSSettingsUpdateResponse {
+  ok: boolean;
+  restart_required: boolean;
+  settings: TLSSettingsResponse;
 }

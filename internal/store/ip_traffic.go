@@ -316,6 +316,14 @@ func (s *Store) ListTrafficDaily(ctx context.Context, days int) ([]TrafficDaily,
 	return out, rows.Err()
 }
 
+func (s *Store) SumTrafficToday(ctx context.Context) (int64, error) {
+	var total int64
+	err := s.reader.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(bytes_in + bytes_out), 0) FROM traffic_daily
+		 WHERE day = strftime('%Y-%m-%d', 'now', 'localtime')`).Scan(&total)
+	return total, err
+}
+
 // DeleteExpiredData applies retention.
 func (s *Store) DeleteExpiredData(ctx context.Context, retention time.Duration) error {
 	if retention <= 0 {

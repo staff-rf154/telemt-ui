@@ -102,6 +102,13 @@ IP берётся из `RemoteAddr`. Если запрос пришёл с до�
 | PUT | `/api/settings/links` | admin | `{host, port}` → `LinkSettingsResponse` |
 | GET | `/api/settings/privacy` | вход | `{viewer_show_ip}` |
 | PUT | `/api/settings/privacy` | admin | `{viewer_show_ip}` |
+| GET | `/api/settings/tls` | вход | `{mode, cert_path, key_path, source, cert?}` |
+| PUT | `/api/settings/tls` | admin | `{mode}` → `{ok, restart_required, settings}` |
+| POST | `/api/settings/tls/upload` | admin | multipart `cert`, `key` → `{ok, restart_required, settings}` |
+
+`mode` для TLS: `none`, `selfsigned`, `custom`. Режим из БД важнее env
+(`TELEMT_UI_TLS_CERT/KEY`); `cert` — subject/issuer/SAN/сроки/fingerprint.
+Смена режима и загрузка вызывают перезапуск панели.
 
 Источники ссылок: `ui` → `env` → `telemt` → автоопределение. `preview` отдаётся
 только администратору.
@@ -140,7 +147,7 @@ telemt. При отсутствии или недоступности API воз
 
 | Метод | Путь | Доступ | Назначение |
 | --- | --- | --- | --- |
-| GET | `/api/clients` | вход | `search`, `enabled`, `sort` (`username`/`created_at`/`updated_at`/`last_seen`), `order`, `page`, `page_size`; ответ `{clients, total, page, page_size, clients_total, clients_enabled, traffic_total}` |
+| GET | `/api/clients` | вход | `search`, `enabled`, `sort` (`username`/`enabled`/`traffic_today`/`traffic_total`/`last_seen`/`unique_ips`/`active_unique_ips`/`current_connections`/`quota`/`created_at`/`updated_at`), `order` (`asc`/`desc`), `page`, `page_size`; ответ `{clients, total, page, page_size, clients_total, clients_enabled, traffic_total, traffic_today_total}` |
 | POST | `/api/clients` | admin | `{username, secret?, enabled?, ad_tag?, expires_at?, note?, limits?, trusted?}` |
 | GET | `/api/clients/{id}` | вход | `Client` |
 | PUT | `/api/clients/{id}` | admin | частичное обновление, `expires_at: ""` очищает дату |
@@ -170,12 +177,31 @@ telemt. При отсутствии или недоступности API воз
   "trusted": [], "quota": { "period_start": "...", "used_bytes": 0 },
   "last_seen_at": "...", "last_ip": "203.0.113.10",
   "country_code": "DE", "country_name": "Germany", "operator": "Hetzner",
-  "unique_ips": 3, "traffic_today": 1048576
+  "unique_ips": 3, "traffic_today": 1048576, "traffic_total": 1073741824,
+  "current_connections": 2, "active_unique_ips": 1, "active_ips": ["203.0.113.10"]
 }
 ```
 
 `traffic_today` — сумма `bytes_in + bytes_out` клиента за текущие сутки с 00:00
 по локальному времени сервера (из `traffic_daily`).
+
+`traffic_total` — сумма `bytes_in + bytes_out` клиента за всё время (из
+`traffic_totals`). В ответе `GET /api/clients` поле `traffic_today_total` —
+общая сумма `traffic_daily` за текущие сутки по всем клиентам.
+
+Сортировка `GET /api/clients`: `username`, `enabled`, `traffic_today`,
+`traffic_total`, `last_seen`, `unique_ips`, `quota`, `created_at`,
+`updated_at` — в SQL; `active_unique_ips` и `current_connections` — по live
+статистике telemt (`ListUsers`) с последующей пагинацией. При равенстве
+значений порядок стабилизируется по `username`.
+
+`current_connections` и `active_unique_ips` — live-значения из telemt Control API
+(`ListUsers`); если Control API недоступен, возвращается `null`. `active_ips` —
+список активных IP, не отдаётся viewer при выключенном показе IP.
+
+`GET /api/clients/{id}/ips` дополнительно отдаёт для каждой записи поле
+`active` (`true`, если IP входит в `ActiveUniqueIPList` telemt). Для viewer
+при выключенном показе IP поля `ip` и `active` не возвращаются.
 
 ### Импорт клиентов
 
@@ -209,6 +235,46 @@ JSON — массив клиентов или `{"clients": [...]}` с полям
 
 При наличии ошибок строка получает `"status": "failed"` и `error` с причиной.
 
+
+## Спонсоры
+
+| Метод | Путь | Доступ | Назначение |
+| --- | --- | --- | --- |
+| GET | `/api/sponsors` | вход | `{sponsors: Sponsor[]}` |
+| POST | `/api/sponsors` | admin | `{name, ad_tag, channel, enabled}` |
+| PUT | `/api/sponsors/{id}` | admin | `{name, ad_tag, channel, enabled}` |
+| DELETE | `/api/sponsors/{id}` | admin | удаление (каскадом назначения и показы) |
+| GET | `/api/sponsors/settings` | вход | настройки ротации |
+| PUT | `/api/sponsors/settings` | admin | `{enabled, interval_secs, global_ad_tag, use_middle_proxy, apply_to_telemt}` |
+| POST | `/api/sponsors/rotate` | admin | ручная ротация |
+| GET | `/api/sponsors/assignments` | вход | `{assignments: [...]}` |
+| GET | `/api/sponsors/impressions?day=YYYY-MM-DD` | вход | `{impressions: [...]}` |
+| GET | `/api/sponsors/stats?day=YYYY-MM-DD` | вход | KPI и разбивка по спонсорам |
+
+Создание включённого спонсора и включение/смена `ad_tag` существующего сразу
+применяют тег всем клиентам (`access.user_ad_tags`) и заменяют активные
+назначения. Если в настройках `apply_to_telemt=true`, дополнительно патчатся
+`general.ad_tag` и `general.use_middle_proxy`.
+
+Ответ `POST`/`PUT` — `Sponsor`; при авто-применении добавляется объект `apply`:
+
+```json
+{
+  "id": "...", "name": "Рекламодатель", "ad_tag": "00112233445566778899aabbccddeeff",
+  "channel": "@channel", "enabled": true,
+  "apply": {
+    "applied": 9, "assignments": 9, "global_applied": true,
+    "restart_required": false, "warnings": [], "errors": []
+  }
+}
+```
+
+`applied` — сколько клиентов обновлено в telemt, `assignments` — сколько
+назначений сохранено в БД. Ошибки telemt не отменяют сохранение спонсора и
+возвращаются в `warnings`/`errors`.
+
+Привязка канала в `@MTProxybot` выполняется вручную: у бота нет API. Web
+показывает хост, порт, secret, канал и `ad_tag` для копирования в бота.
 
 ## Аудит
 

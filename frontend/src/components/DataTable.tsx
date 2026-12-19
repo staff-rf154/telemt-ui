@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
+export type SortOrder = 'asc' | 'desc';
+
 export type Column<T> = {
   key: string;
   title: ReactNode;
@@ -8,6 +10,7 @@ export type Column<T> = {
   hideOnMobile?: boolean;
   mobileLabel?: string;
   align?: 'left' | 'right' | 'center';
+  sortKey?: string;
 };
 
 type Props<T> = {
@@ -17,9 +20,12 @@ type Props<T> = {
   empty?: ReactNode;
   caption?: string;
   loading?: boolean;
+  sort?: string;
+  order?: SortOrder;
+  onSortChange?: (sortKey: string, order: SortOrder) => void;
 };
 
-export function DataTable<T>({ columns, rows, rowKey, empty, caption, loading }: Props<T>) {
+export function DataTable<T>({ columns, rows, rowKey, empty, caption, loading, sort, order, onSortChange }: Props<T>) {
   if (loading) {
     return <div className="table-loading">Загрузка таблицы…</div>;
   }
@@ -32,17 +38,36 @@ export function DataTable<T>({ columns, rows, rowKey, empty, caption, loading }:
         {caption && <caption className="visually-hidden">{caption}</caption>}
         <thead>
           <tr>
-            {columns.map((column) => (
-              <th
-                key={column.key}
-                scope="col"
-                className={[column.align ? `align-${column.align}` : '', column.hideOnMobile ? 'hide-sm' : '', column.className ?? '']
-                  .filter(Boolean)
-                  .join(' ')}
-              >
-                {column.title}
-              </th>
-            ))}
+            {columns.map((column) => {
+              const sortable = Boolean(column.sortKey && onSortChange);
+              const active = sortable && sort === column.sortKey;
+              const ariaSort = active ? (order === 'asc' ? 'ascending' : 'descending') : sortable ? 'none' : undefined;
+              return (
+                <th
+                  key={column.key}
+                  scope="col"
+                  aria-sort={ariaSort}
+                  className={[column.align ? `align-${column.align}` : '', column.hideOnMobile ? 'hide-sm' : '', column.className ?? '']
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {sortable ? (
+                    <button
+                      type="button"
+                      className={`table-sort${active ? ' table-sort_active' : ''}`}
+                      onClick={() => onSortChange?.(column.sortKey!, active && order === 'asc' ? 'desc' : 'asc')}
+                    >
+                      {column.title}
+                      <span className="table-sort__icon" aria-hidden="true">
+                        {active ? (order === 'asc' ? '▲' : '▼') : '↕'}
+                      </span>
+                    </button>
+                  ) : (
+                    column.title
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,11 @@ type clientDTO struct {
 	Operator     string          `json:"operator,omitempty"`
 	UniqueIPs    int             `json:"unique_ips"`
 	TrafficToday int64           `json:"traffic_today"`
+	TrafficTotal int64           `json:"traffic_total"`
+
+	CurrentConnections *int64   `json:"current_connections"`
+	ActiveUniqueIPs    *int64   `json:"active_unique_ips"`
+	ActiveIPs          []string `json:"active_ips,omitempty"`
 }
 
 type quotaDTO struct {
@@ -56,7 +62,69 @@ type quotaDTO struct {
 	UsedBytes   int64      `json:"used_bytes"`
 }
 
-func (s *Server) clientDTO(r *http.Request, c store.Client) clientDTO {
+type activeClientStats struct {
+	CurrentConnections int64
+	ActiveUniqueIPs    int64
+	ActiveIPs          []string
+}
+
+func activeStatsMap(users []telemtclient.User) map[string]activeClientStats {
+	out := make(map[string]activeClientStats, len(users))
+	for _, u := range users {
+		out[u.Username] = activeClientStats{
+			CurrentConnections: u.CurrentConnections,
+			ActiveUniqueIPs:    u.ActiveUniqueIPs,
+			ActiveIPs:          u.ActiveUniqueIPList,
+		}
+	}
+	return out
+}
+
+func activeStatsForUser(username string, u telemtclient.User) map[string]activeClientStats {
+	u.Username = username
+	return activeStatsMap([]telemtclient.User{u})
+}
+
+func activeIPSet(stats map[string]activeClientStats, username string) map[string]struct{} {
+	st, ok := stats[username]
+	if !ok || len(st.ActiveIPs) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(st.ActiveIPs))
+	for _, ip := range st.ActiveIPs {
+		set[ip] = struct{}{}
+	}
+	return set
+}
+
+func (s *Server) activeStatsByUsername(ctx context.Context) map[string]activeClientStats {
+	if !s.telemtConfigured() {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	users, err := s.telemt.ListUsers(cctx)
+	if err != nil {
+		if s.log != nil {
+			s.log.Printf("httpapi: активные подключения клиентов: %v", err)
+		}
+		return nil
+	}
+	return activeStatsMap(users)
+}
+
+func liveSortValue(stats map[string]activeClientStats, username, key string) int64 {
+	st, ok := stats[username]
+	if !ok {
+		return 0
+	}
+	if key == "current_connections" {
+		return st.CurrentConnections
+	}
+	return st.ActiveUniqueIPs
+}
+
+func (s *Server) clientDTO(r *http.Request, c store.Client, stats map[string]activeClientStats) clientDTO {
 	u := userFrom(r.Context())
 	hide := u.Role == "viewer" && !s.viewerShowIP(r)
 	out := clientDTO{
@@ -73,6 +141,16 @@ func (s *Server) clientDTO(r *http.Request, c store.Client) clientDTO {
 		CountryCode: c.CountryCode, CountryName: c.CountryName, Operator: c.Operator,
 		UniqueIPs:    c.UniqueIPs,
 		TrafficToday: c.TrafficToday,
+		TrafficTotal: c.TrafficTotal,
+	}
+	if st, ok := stats[c.Username]; ok {
+		connections := st.CurrentConnections
+		ips := st.ActiveUniqueIPs
+		out.CurrentConnections = &connections
+		out.ActiveUniqueIPs = &ips
+		if !hide {
+			out.ActiveIPs = st.ActiveIPs
+		}
 	}
 	if !hide {
 		out.LastIP = c.LastIP
@@ -101,14 +179,51 @@ func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request) {
 		size = 50
 	}
 	f.Limit, f.Offset = size, (page-1)*size
-	clients, total, err := s.store.ListClients(r.Context(), f)
+	stats := s.activeStatsByUsername(r.Context())
+	liveSort := f.Sort == "active_unique_ips" || f.Sort == "current_connections"
+	var (
+		clients []store.Client
+		total   int
+		err     error
+	)
+	if liveSort {
+		allFilter := f
+		allFilter.Sort = "username"
+		allFilter.All = true
+		clients, total, err = s.store.ListClients(r.Context(), allFilter)
+	} else {
+		clients, total, err = s.store.ListClients(r.Context(), f)
+	}
 	if err != nil {
 		s.storeError(w, err, "Не удалось получить клиентов")
 		return
 	}
+	if liveSort {
+		desc := strings.EqualFold(f.Order, "desc")
+		sort.SliceStable(clients, func(i, j int) bool {
+			vi := liveSortValue(stats, clients[i].Username, f.Sort)
+			vj := liveSortValue(stats, clients[j].Username, f.Sort)
+			if vi == vj {
+				return clients[i].Username < clients[j].Username
+			}
+			if desc {
+				return vi > vj
+			}
+			return vi < vj
+		})
+		start := f.Offset
+		if start > len(clients) {
+			start = len(clients)
+		}
+		end := start + f.Limit
+		if end > len(clients) {
+			end = len(clients)
+		}
+		clients = clients[start:end]
+	}
 	out := make([]clientDTO, 0, len(clients))
 	for _, c := range clients {
-		out = append(out, s.clientDTO(r, c))
+		out = append(out, s.clientDTO(r, c, stats))
 	}
 	allTotal, enabledTotal, _ := s.store.CountClients(r.Context())
 	totals, _ := s.store.ListTrafficTotals(r.Context())
@@ -116,9 +231,11 @@ func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request) {
 	for _, t := range totals {
 		trafficTotal += t.BytesIn + t.BytesOut
 	}
+	trafficTodayTotal, _ := s.store.SumTrafficToday(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"clients": out, "total": total, "page": page, "page_size": size,
-		"clients_total": allTotal, "clients_enabled": enabledTotal, "traffic_total": trafficTotal,
+		"clients_total": allTotal, "clients_enabled": enabledTotal,
+		"traffic_total": trafficTotal, "traffic_today_total": trafficTodayTotal,
 	})
 }
 
@@ -128,7 +245,7 @@ func (s *Server) handleGetClient(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, err, "Клиент не найден")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.clientDTO(r, c))
+	writeJSON(w, http.StatusOK, s.clientDTO(r, c, s.activeStatsByUsername(r.Context())))
 }
 
 type clientLimitsBody struct {
@@ -225,6 +342,7 @@ func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "exists", "Клиент с таким именем уже существует")
 		return
 	}
+	var live map[string]activeClientStats
 	if s.telemtConfigured() {
 		resp, err := s.telemt.CreateUser(r.Context(), telemtclient.CreateUserRequest{
 			Username: username, Secret: secret, UserADTag: adTag,
@@ -237,6 +355,7 @@ func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 			s.telemtError(w, err)
 			return
 		}
+		live = activeStatsForUser(username, resp.User)
 		if resp.Secret != "" {
 			secret = resp.Secret
 		}
@@ -265,7 +384,7 @@ func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 	if s.webhooks != nil {
 		s.webhooks.Notify(r.Context(), "client.created", map[string]any{"id": c.ID, "username": c.Username})
 	}
-	writeJSON(w, http.StatusCreated, s.clientDTO(r, c))
+	writeJSON(w, http.StatusCreated, s.clientDTO(r, c, live))
 }
 
 func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
@@ -346,6 +465,7 @@ func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var live map[string]activeClientStats
 	if s.telemtConfigured() {
 		if username != existing.Username {
 			oldSecret := ""
@@ -355,16 +475,18 @@ func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 			if rotate {
 				oldSecret = secret
 			}
-			if _, err := s.telemt.CreateUser(r.Context(), telemtclient.CreateUserRequest{
+			resp, err := s.telemt.CreateUser(r.Context(), telemtclient.CreateUserRequest{
 				Username: username, Secret: oldSecret, UserADTag: adTag,
 				MaxTCPConns: limits.MaxTCPConns, MaxUniqueIPs: limits.MaxUniqueIPs,
 				ExpirationRFC3339: formatExpires(expires), DataQuotaBytes: limits.DataQuotaBytes,
 				RateLimitUpBPS: limits.RateLimitUpBPS, RateLimitDownBPS: limits.RateLimitDownBPS,
 				Enabled: &enabled,
-			}); err != nil {
+			})
+			if err != nil {
 				s.telemtError(w, err)
 				return
 			}
+			live = activeStatsForUser(username, resp.User)
 			if err := s.telemt.DeleteUser(r.Context(), existing.Username); err != nil {
 				_ = s.telemt.DeleteUser(r.Context(), username)
 				s.telemtError(w, err)
@@ -380,10 +502,12 @@ func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 			}
 			patch := buildUserPatch(body, enabled, adTag, expires, limits)
 			if len(patch) > 0 {
-				if _, err := s.telemt.PatchUser(r.Context(), username, patch); err != nil {
+				user, err := s.telemt.PatchUser(r.Context(), username, patch)
+				if err != nil {
 					s.telemtError(w, err)
 					return
 				}
+				live = activeStatsForUser(username, user)
 			}
 		}
 	}
@@ -411,7 +535,7 @@ func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 	if s.webhooks != nil {
 		s.webhooks.Notify(r.Context(), "client.updated", map[string]any{"id": updated.ID, "username": updated.Username})
 	}
-	writeJSON(w, http.StatusOK, s.clientDTO(r, updated))
+	writeJSON(w, http.StatusOK, s.clientDTO(r, updated, live))
 }
 
 func buildUserPatch(body clientBody, enabled bool, adTag string, expires *time.Time, limits store.ClientLimits) map[string]any {
@@ -543,7 +667,7 @@ func (s *Server) setClientEnabled(w http.ResponseWriter, r *http.Request, enable
 		action = "client.enabled"
 	}
 	s.audit(r, action, c.Username, "")
-	writeJSON(w, http.StatusOK, s.clientDTO(r, updated))
+	writeJSON(w, http.StatusOK, s.clientDTO(r, updated, s.activeStatsByUsername(r.Context())))
 }
 
 func (s *Server) handleClientResetQuota(w http.ResponseWriter, r *http.Request) {
@@ -624,6 +748,7 @@ func (s *Server) handleClientIPs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hide := userFrom(r.Context()).Role == "viewer" && !s.viewerShowIP(r)
+	active := activeIPSet(s.activeStatsByUsername(r.Context()), c.Username)
 	out := make([]map[string]any, 0, len(ips))
 	for _, ip := range ips {
 		item := map[string]any{
@@ -633,7 +758,9 @@ func (s *Server) handleClientIPs(w http.ResponseWriter, r *http.Request) {
 			"first_seen": ip.FirstSeen, "last_seen": ip.LastSeen,
 		}
 		if !hide {
+			_, isActive := active[ip.IP]
 			item["ip"] = ip.IP
+			item["active"] = isActive
 		}
 		out = append(out, item)
 	}

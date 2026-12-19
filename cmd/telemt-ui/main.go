@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/staff-rf154/telemt-ui/internal/store"
 	"github.com/staff-rf154/telemt-ui/internal/telemtclient"
 	"github.com/staff-rf154/telemt-ui/internal/telemtconfig"
+	"github.com/staff-rf154/telemt-ui/internal/tlscert"
 	"github.com/staff-rf154/telemt-ui/internal/version"
 	"github.com/staff-rf154/telemt-ui/internal/web"
 	"github.com/staff-rf154/telemt-ui/internal/webhook"
@@ -91,9 +93,9 @@ func healthcheck() error {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	scheme := "http"
+	schemes := []string{"http", "https"}
 	if cfg.TLSCert != "" && cfg.TLSKey != "" {
-		scheme = "https"
+		schemes = []string{"https", "http"}
 	}
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -101,15 +103,23 @@ func healthcheck() error {
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // self-signed health probe
 		},
 	}
-	resp, err := client.Get(fmt.Sprintf("%s://%s/healthz", scheme, net.JoinHostPort(host, port)))
-	if err != nil {
-		return err
+	addr := net.JoinHostPort(host, port)
+	var lastErr error
+	for _, scheme := range schemes {
+		resp, err := client.Get(fmt.Sprintf("%s://%s/healthz", scheme, addr))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		status := resp.StatusCode
+		resp.Body.Close()
+		if status != http.StatusOK {
+			lastErr = fmt.Errorf("unexpected status %s", resp.Status)
+			continue
+		}
+		return nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status %s", resp.Status)
-	}
-	return nil
+	return lastErr
 }
 
 func serve(logger *log.Logger) error {
@@ -152,6 +162,7 @@ func serve(logger *log.Logger) error {
 	if err := st.ReplaceSchema(ctx, telemtconfig.StoreParams()); err != nil {
 		return fmt.Errorf("schema seed: %w", err)
 	}
+	applyTLSFromStore(ctx, st, cfg, logger)
 
 	apiURL, token := cfg.TelemtAPIURL, cfg.TelemtAPIToken
 	if ts, err := st.GetTelemtSettings(ctx); err == nil {
@@ -177,11 +188,12 @@ func serve(logger *log.Logger) error {
 	coll := collector.New(st, telemtClient, geoResolver, m, logger, cfg.CollectInterval)
 
 	restartCh := make(chan struct{}, 1)
+	maint := maintenance.New(st, telemtClient, logger, cfg.BackupDir)
 
 	api := httpapi.New(httpapi.Options{
 		Config: cfg, Store: st, Logger: logger, Secrets: secrets, TOTPBox: totpBox,
 		Telemt: telemtClient, Container: ctl, Geo: geoResolver, Collector: coll,
-		Webhooks: hooks, Metrics: m, Version: version.Version,
+		Webhooks: hooks, Metrics: m, Maintain: maint, Version: version.Version,
 		Restart: func() {
 			select {
 			case restartCh <- struct{}{}:
@@ -191,7 +203,6 @@ func serve(logger *log.Logger) error {
 	})
 
 	srv := web.New(cfg, st, logger, api.Handler(), m.Handler(st.Gatherer()))
-	maint := maintenance.New(st, telemtClient, logger, cfg.BackupDir)
 	go hooks.Start(ctx)
 	go coll.Start(ctx)
 	go maint.Start(ctx)
@@ -230,4 +241,35 @@ func serve(logger *log.Logger) error {
 	}
 	logger.Printf("shutdown: complete")
 	return nil
+}
+
+// applyTLSFromStore overrides the TLS listener config with the mode saved
+// from the UI. The install.sh env values remain a fallback when unset.
+func applyTLSFromStore(ctx context.Context, st *store.Store, cfg *config.Config, logger *log.Logger) {
+	mode, err := st.GetSetting(ctx, "tls.mode")
+	if err != nil {
+		return
+	}
+	switch strings.TrimSpace(mode) {
+	case "none":
+		cfg.TLSCert, cfg.TLSKey = "", ""
+	case "selfsigned":
+		cert, key := tlscert.Paths(cfg.TLSDir, "selfsigned")
+		if err := tlscert.EnsureSelfSigned(cert, key, cfg.PublicHost); err != nil {
+			logger.Printf("tls: self-signed certificate: %v", err)
+			return
+		}
+		cfg.TLSCert, cfg.TLSKey = cert, key
+	case "custom":
+		cert, key := tlscert.Paths(cfg.TLSDir, "custom")
+		if _, err := os.Stat(cert); err != nil {
+			logger.Printf("tls: custom certificate not found: %v", err)
+			return
+		}
+		if _, err := os.Stat(key); err != nil {
+			logger.Printf("tls: custom key not found: %v", err)
+			return
+		}
+		cfg.TLSCert, cfg.TLSKey = cert, key
+	}
 }

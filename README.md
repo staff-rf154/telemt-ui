@@ -20,8 +20,9 @@ cd telemt-ui
 
 1. проверяет зависимости;
 2. запрашивает внешний адрес панели, порты публикации и контейнера, публичный
-   хост и порт для ссылок `tg://`, адрес Control API, разрешённые сети и режим
-   TLS;
+   хост и порт для ссылок `tg://`, адрес Control API, разрешённые сети и
+   наличие своего TLS-сертификата: при отказе создаётся самоподписанный
+   в `deploy/data/tls/`;
 3. генерирует секреты и создаёт `deploy/.env` и `deploy/telemt/telemt.toml`;
 4. запускает контейнеры `telemt` и `telemt-ui`;
 5. создаёт администратора и сохраняет пароль в `deploy/.env`
@@ -45,7 +46,7 @@ TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
 `TELEMT_UI_BASE_URL`, `TELEMT_PUBLIC_HOST`,
 `TELEMT_PUBLIC_PORT`, `TELEMT_API_URL`, `TELEMT_UI_ALLOWED_CIDRS`,
 `TELEMT_UI_TLS_MODE`, `TELEMT_UI_TLS_CERT_SRC`, `TELEMT_UI_TLS_KEY_SRC`,
-`TELEMT_UI_ADMIN_PASSWORD`.
+`TELEMT_UI_TLS_DIR`, `TELEMT_UI_ADMIN_PASSWORD`.
 
 Флаги установщика:
 
@@ -78,7 +79,8 @@ docker compose -f deploy/docker-compose.yml up -d --build
   применение с подтверждением перезапуска и опасных изменений,
   импорт/экспорт TOML через Control API, история и откат.
 - **Настройки:** подключение к Control API, публичные ссылки, приватность
-  для роли viewer, резервные копии, сброс квот, пользователи панели.
+  для роли viewer, резервные копии, сброс квот, сертификат панели
+  (просмотр, режим, загрузка своего cert/key), пользователи панели.
 - **Пользователи панели:** роли `admin` и `viewer`, IP последнего входа,
   активные сессии с IP и устройством.
 - **Аудит:** фильтры по действию, автору, объекту и периоду, экспорт CSV.

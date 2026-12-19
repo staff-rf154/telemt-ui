@@ -7,7 +7,7 @@ import type { Client, ClientImportResponse, ClientListResponse } from '../api/ty
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader } from '../components/PageHeader';
 import { KpiTile } from '../components/KpiTile';
-import { DataTable, type Column } from '../components/DataTable';
+import { DataTable, type Column, type SortOrder } from '../components/DataTable';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/States';
 import { EnabledBadge } from '../components/Badges';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -32,7 +32,7 @@ export function ClientsPage() {
   const search = useDebounced(searchInput.trim(), 300);
   const [enabledFilter, setEnabledFilter] = useState('all');
   const [sort, setSort] = useState('username');
-  const [order, setOrder] = useState('asc');
+  const [order, setOrder] = useState<SortOrder>('asc');
   const [page, setPage] = useState(1);
   const { selected, toggle, toggleAll, clear } = useSelection<string>();
   const [pending, setPending] = useState<PendingAction | null>(null);
@@ -59,6 +59,7 @@ export function ClientsPage() {
   const clientsTotal = clientsQuery.data?.clients_total ?? total;
   const clientsEnabled = clientsQuery.data?.clients_enabled ?? 0;
   const trafficTotal = clientsQuery.data?.traffic_total ?? 0;
+  const trafficToday = clientsQuery.data?.traffic_today_total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const allSelected = rows.length > 0 && rows.every((row) => selected.has(row.id));
 
@@ -93,6 +94,12 @@ export function ClientsPage() {
   };
 
   const runAction = (action: PendingAction) => setPending(action);
+
+  const handleSortChange = (nextSort: string, nextOrder: SortOrder) => {
+    setSort(nextSort);
+    setOrder(nextOrder);
+    setPage(1);
+  };
 
   const confirmPending = async () => {
     if (!pending) return;
@@ -169,36 +176,78 @@ export function ClientsPage() {
       {
         key: 'username',
         title: 'Клиент',
+        sortKey: 'username',
         render: (client) => (
           <Link to={`/clients/${client.id}`} className="table-link">
             {client.username}
           </Link>
         ),
       },
-      { key: 'status', title: 'Статус', render: (client) => <EnabledBadge enabled={client.enabled} /> },
+      { key: 'status', title: 'Статус', sortKey: 'enabled', render: (client) => <EnabledBadge enabled={client.enabled} /> },
       {
         key: 'traffic_today',
         title: 'Трафик сегодня',
+        sortKey: 'traffic_today',
         align: 'right',
         hideOnMobile: true,
         render: (client) => formatBytes(client.traffic_today),
       },
       {
+        key: 'traffic_total',
+        title: 'Трафик всего',
+        sortKey: 'traffic_total',
+        align: 'right',
+        hideOnMobile: true,
+        render: (client) => formatBytes(client.traffic_total),
+      },
+      {
         key: 'last_seen',
         title: 'Последняя активность',
+        sortKey: 'last_seen',
         hideOnMobile: true,
         render: (client) => formatDateTime(client.last_seen_at),
       },
       {
         key: 'unique_ips',
-        title: 'IP',
+        title: 'Всего IP',
+        sortKey: 'unique_ips',
         align: 'right',
         hideOnMobile: true,
         render: (client) => formatNumber(client.unique_ips),
       },
       {
+        key: 'active_unique_ips',
+        title: 'Активные IP',
+        sortKey: 'active_unique_ips',
+        align: 'center',
+        hideOnMobile: true,
+        render: (client) => {
+          const ips = client.active_ips ?? [];
+          if (ips.length === 0) return formatNumber(client.active_unique_ips);
+          return (
+            <div className="active-ips-cell" title={ips.join(', ')}>
+              <span>{formatNumber(client.active_unique_ips)}</span>
+              <span className="active-ips-cell__list mono">
+                {ips.map((ip) => (
+                  <span key={ip}>{ip}</span>
+                ))}
+              </span>
+            </div>
+          );
+        },
+      },
+      {
+        key: 'current_connections',
+        title: 'TCP',
+        sortKey: 'current_connections',
+        align: 'right',
+        hideOnMobile: true,
+        render: (client) => formatNumber(client.current_connections),
+      },
+      {
         key: 'quota',
         title: 'Квота',
+        sortKey: 'quota',
         align: 'right',
         hideOnMobile: true,
         render: (client) => formatBytes(client.quota.used_bytes),
@@ -259,6 +308,7 @@ export function ClientsPage() {
       <section className="kpi-grid" aria-label="Ключевые показатели">
         <KpiTile label="Всего клиентов" value={formatNumber(clientsTotal)} hint={`${formatNumber(clientsEnabled)} активных`} />
         <KpiTile label="Трафик" value={formatBytes(trafficTotal)} hint="Всего" />
+        <KpiTile label="Трафик сегодня" value={formatBytes(trafficToday)} hint="За текущий день" />
       </section>
 
       <section className="filters" aria-label="Фильтры клиентов">
@@ -287,18 +337,31 @@ export function ClientsPage() {
         />
         <Select
           value={[sort]}
-          onUpdate={(value) => setSort(value[0] ?? 'username')}
+          onUpdate={(value) => {
+            setSort(value[0] ?? 'username');
+            setPage(1);
+          }}
           options={[
             { value: 'username', content: 'По имени' },
+            { value: 'enabled', content: 'По статусу' },
+            { value: 'traffic_today', content: 'По трафику сегодня' },
+            { value: 'traffic_total', content: 'По трафику всего' },
+            { value: 'last_seen', content: 'По активности' },
+            { value: 'unique_ips', content: 'По всего IP' },
+            { value: 'active_unique_ips', content: 'По активным IP' },
+            { value: 'current_connections', content: 'По TCP' },
+            { value: 'quota', content: 'По квоте' },
             { value: 'created_at', content: 'По дате создания' },
             { value: 'updated_at', content: 'По дате изменения' },
-            { value: 'last_seen', content: 'По активности' },
           ]}
           width="auto"
         />
         <Select
           value={[order]}
-          onUpdate={(value) => setOrder(value[0] ?? 'asc')}
+          onUpdate={(value) => {
+            setOrder((value[0] as SortOrder | undefined) ?? 'asc');
+            setPage(1);
+          }}
           options={[
             { value: 'asc', content: 'По возрастанию' },
             { value: 'desc', content: 'По убыванию' },
@@ -316,6 +379,9 @@ export function ClientsPage() {
             rows={rows}
             rowKey={(row) => row.id}
             caption="Список клиентов"
+            sort={sort}
+            order={order}
+            onSortChange={handleSortChange}
             empty={
               <EmptyBlock
                 title="Клиентов пока нет"

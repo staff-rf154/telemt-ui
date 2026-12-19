@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Dialog, Switch, TextInput } from '@gravity-ui/uikit';
+import { Alert, Button, Card, Dialog, Label, Switch, TextInput } from '@gravity-ui/uikit';
 import { api, ApiError } from '../api/client';
 import type {
   AuditEvent,
@@ -275,8 +275,26 @@ function OverviewTab({ client, link }: { client: Client; link?: string }) {
               </dd>
             </div>
             <div>
-              <dt>Уникальных IP</dt>
+              <dt>Всего IP</dt>
               <dd>{formatNumber(client.unique_ips)}</dd>
+            </div>
+            <div>
+              <dt>Активных IP</dt>
+              <dd>{formatNumber(client.active_unique_ips)}</dd>
+            </div>
+            <div>
+              <dt>Активных TCP</dt>
+              <dd>{formatNumber(client.current_connections)}</dd>
+            </div>
+            <div>
+              <dt>Активные IP</dt>
+              <dd>
+                {client.active_ips && client.active_ips.length > 0 ? (
+                  <span className="mono">{client.active_ips.join(', ')}</span>
+                ) : (
+                  '—'
+                )}
+              </dd>
             </div>
             <div>
               <dt>Квота использована</dt>
@@ -336,6 +354,18 @@ function DevicesTab({ clientId }: { clientId: string }) {
   const columns: Column<ClientIP>[] = [
     { key: 'ip', title: 'IP', render: (row) => <span className="mono">{row.ip ?? '—'}</span> },
     {
+      key: 'active',
+      title: 'Статус',
+      render: (row) =>
+        row.active ? (
+          <Label theme="success" size="s">
+            Активен
+          </Label>
+        ) : (
+          <span style={{ color: 'var(--g-color-text-secondary)' }}>—</span>
+        ),
+    },
+    {
       key: 'geo',
       title: 'Страна · оператор',
       render: (row) => <GeoIpBadge countryCode={row.country_code} countryName={row.country_name} operator={row.operator} />,
@@ -345,9 +375,13 @@ function DevicesTab({ clientId }: { clientId: string }) {
     { key: 'last', title: 'Последнее', render: (row) => formatDateTime(row.last_seen) },
   ];
 
+  const ips = useMemo(
+    () => [...(ipsQuery.data?.ips ?? [])].sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active))),
+    [ipsQuery.data?.ips],
+  );
+
   if (ipsQuery.isLoading) return <LoadingBlock text="Загрузка устройств…" />;
   if (ipsQuery.isError) return <ErrorBlock error={ipsQuery.error} onRetry={() => void ipsQuery.refetch()} />;
-  const ips = ipsQuery.data?.ips ?? [];
   return (
     <div className="stack">
       <DataTable

@@ -13,6 +13,7 @@ import { ClientsPage } from './pages/ClientsPage';
 import { ClientPage } from './pages/ClientPage';
 import { TelemtConfigPage } from './pages/TelemtConfigPage';
 import { AuditPage } from './pages/AuditPage';
+import { SponsorsPage } from './pages/SponsorsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
 
@@ -78,6 +79,7 @@ function AppRoutes() {
         <Route path="/" element={<ClientsPage />} />
         <Route path="/clients/:id" element={<ClientPage />} />
         <Route path="/config" element={<TelemtConfigPage />} />
+        <Route path="/sponsors" element={<SponsorsPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/profile" element={<ProfilePage />} />

@@ -46,6 +46,7 @@ type Config struct {
 
 	TLSCert string
 	TLSKey  string
+	TLSDir  string
 }
 
 // Load reads configuration from environment variables, applying safe defaults.
@@ -78,6 +79,7 @@ func Load() (*Config, error) {
 		TelemtTLSDomain:      env("TELEMT_TLS_DOMAIN", "", ""),
 		TLSCert:              env("TELEMT_UI_TLS_CERT", "TGADMIN_TLS_CERT", ""),
 		TLSKey:               env("TELEMT_UI_TLS_KEY", "TGADMIN_TLS_KEY", ""),
+		TLSDir:               env("TELEMT_UI_TLS_DIR", "TGADMIN_TLS_DIR", "/var/lib/telemt-ui/tls"),
 	}
 	c.DBPath = resolveDBPath(c.DBPath)
 

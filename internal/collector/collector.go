@@ -174,6 +174,14 @@ func (c *Collector) collect(ctx context.Context) error {
 
 	now := time.Now().UTC()
 	day := now.Local().Format("2006-01-02")
+	sponsorByClient := map[string]string{}
+	if assignments, err := c.store.ListActiveSponsorAssignments(ctx); err != nil {
+		c.log.Printf("collector: sponsor assignments: %v", err)
+	} else {
+		for _, a := range assignments {
+			sponsorByClient[a.ClientID] = a.SponsorID
+		}
+	}
 	var partial []string
 	for _, u := range users {
 		client, err := c.ensureClient(ctx, u)
@@ -232,6 +240,13 @@ func (c *Collector) collect(ctx context.Context) error {
 				LastSeen: now,
 			}); err != nil {
 				partial = append(partial, fmt.Sprintf("%s: IP %s: %v", u.Username, ip, err))
+			}
+		}
+		if len(ips) > 0 {
+			if sponsorID, ok := sponsorByClient[client.ID]; ok && sponsorID != "" {
+				if err := c.store.IncrementSponsorImpression(ctx, day, sponsorID, client.ID, now); err != nil {
+					partial = append(partial, fmt.Sprintf("%s: показ спонсора: %v", u.Username, err))
+				}
 			}
 		}
 	}

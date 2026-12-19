@@ -13,6 +13,7 @@ import (
 	"github.com/staff-rf154/telemt-ui/internal/config"
 	"github.com/staff-rf154/telemt-ui/internal/container"
 	"github.com/staff-rf154/telemt-ui/internal/geo"
+	"github.com/staff-rf154/telemt-ui/internal/maintenance"
 	"github.com/staff-rf154/telemt-ui/internal/metrics"
 	"github.com/staff-rf154/telemt-ui/internal/secretbox"
 	"github.com/staff-rf154/telemt-ui/internal/store"
@@ -33,6 +34,7 @@ type Options struct {
 	Collector *collector.Collector
 	Webhooks  *webhook.Dispatcher
 	Metrics   *metrics.Metrics
+	Maintain  *maintenance.Runner
 	Version   string
 	Restart   func()
 }
@@ -50,6 +52,7 @@ type Server struct {
 	collector *collector.Collector
 	webhooks  *webhook.Dispatcher
 	metrics   *metrics.Metrics
+	maint     *maintenance.Runner
 	version   string
 	restart   func()
 
@@ -77,6 +80,7 @@ func New(opts Options) *Server {
 		collector: opts.Collector,
 		webhooks:  opts.Webhooks,
 		metrics:   opts.Metrics,
+		maint:     opts.Maintain,
 		version:   opts.Version,
 		restart:   opts.Restart,
 	}
@@ -140,6 +144,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/settings/links", s.requireAdmin(s.handleSetLinkSettings))
 	mux.Handle("GET /api/settings/privacy", s.requireAuth(s.handleGetPrivacy))
 	mux.Handle("PUT /api/settings/privacy", s.requireAdmin(s.handleSetPrivacy))
+	mux.Handle("GET /api/settings/tls", s.requireAuth(s.handleGetTLSSettings))
+	mux.Handle("PUT /api/settings/tls", s.requireAdmin(s.handleSetTLSSettings))
+	mux.Handle("POST /api/settings/tls/upload", s.requireAdmin(s.handleUploadTLS))
 
 	mux.Handle("GET /api/telemt/status", s.requireAuth(s.handleTelemtStatus))
 	mux.Handle("POST /api/telemt/restart", s.requireAdmin(s.handleTelemtRestart))
@@ -189,6 +196,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/quota/reset", s.requireAdmin(s.handleGetQuotaReset))
 	mux.Handle("PUT /api/quota/reset", s.requireAdmin(s.handleSetQuotaReset))
 	mux.Handle("POST /api/quota/reset/run", s.requireAdmin(s.handleRunQuotaReset))
+
+	mux.Handle("GET /api/sponsors", s.requireAuth(s.handleListSponsors))
+	mux.Handle("POST /api/sponsors", s.requireAdmin(s.handleCreateSponsor))
+	mux.Handle("GET /api/sponsors/settings", s.requireAuth(s.handleGetSponsorSettings))
+	mux.Handle("PUT /api/sponsors/settings", s.requireAdmin(s.handleSetSponsorSettings))
+	mux.Handle("POST /api/sponsors/rotate", s.requireAdmin(s.handleRotateSponsors))
+	mux.Handle("GET /api/sponsors/assignments", s.requireAuth(s.handleSponsorAssignments))
+	mux.Handle("GET /api/sponsors/impressions", s.requireAuth(s.handleSponsorImpressions))
+	mux.Handle("GET /api/sponsors/stats", s.requireAuth(s.handleSponsorStats))
+	mux.Handle("PUT /api/sponsors/{id}", s.requireAdmin(s.handleUpdateSponsor))
+	mux.Handle("DELETE /api/sponsors/{id}", s.requireAdmin(s.handleDeleteSponsor))
 
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"version": s.version})

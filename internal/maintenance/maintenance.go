@@ -50,6 +50,13 @@ func (r *Runner) Start(ctx context.Context) {
 func (r *Runner) tick(ctx context.Context) {
 	r.maybeBackup(ctx)
 	r.maybeResetQuota(ctx)
+	r.maybeRotateSponsors(ctx)
+}
+
+func (r *Runner) maybeRotateSponsors(ctx context.Context) {
+	if _, err := r.RotateSponsors(ctx, false); err != nil {
+		r.log.Printf("maintenance: sponsor rotation: %v", err)
+	}
 }
 
 func (r *Runner) maybeBackup(ctx context.Context) {

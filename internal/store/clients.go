@@ -48,6 +48,7 @@ type Client struct {
 	Operator     string
 	UniqueIPs    int
 	TrafficToday int64
+	TrafficTotal int64
 }
 
 // ClientFilter selects clients for ListClients.
@@ -58,6 +59,7 @@ type ClientFilter struct {
 	Order   string
 	Limit   int
 	Offset  int
+	All     bool
 }
 
 // CreateClient inserts a client and its limits/trusted list.
@@ -185,7 +187,9 @@ const clientSelect = `SELECT c.id, c.username, c.secret_enc, c.enabled, c.ad_tag
        (SELECT operator FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_op,
        (SELECT COUNT(*) FROM ip_history WHERE client_id = c.id) AS unique_ips,
        (SELECT COALESCE(SUM(td.bytes_in + td.bytes_out), 0) FROM traffic_daily td
-         WHERE td.client_id = c.id AND td.day = strftime('%Y-%m-%d', 'now', 'localtime')) AS traffic_today
+         WHERE td.client_id = c.id AND td.day = strftime('%Y-%m-%d', 'now', 'localtime')) AS traffic_today,
+       (SELECT COALESCE(SUM(tt.bytes_in + tt.bytes_out), 0) FROM traffic_totals tt
+         WHERE tt.client_id = c.id) AS traffic_total
 FROM clients c
 LEFT JOIN client_limits l ON l.client_id = c.id
 LEFT JOIN client_quota_state q ON q.client_id = c.id`
@@ -216,12 +220,13 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 		lastOp     sql.NullString
 		uniqueIPs  sql.NullInt64
 		today      sql.NullInt64
+		total      sql.NullInt64
 	)
 	err := row.Scan(
 		&c.ID, &c.Username, &secret, &enabled, &adTag, &expires, &created, &updated, &note,
 		&maxTCP, &maxIPs, &quotaBytes, &rateUp, &rateDown, &limitsUpd,
 		&period, &used, &quotaUpd,
-		&lastSeen, &lastIP, &lastCC, &lastCN, &lastOp, &uniqueIPs, &today,
+		&lastSeen, &lastIP, &lastCC, &lastCN, &lastOp, &uniqueIPs, &today, &total,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -267,6 +272,7 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 	c.Operator = lastOp.String
 	c.UniqueIPs = int(uniqueIPs.Int64)
 	c.TrafficToday = today.Int64
+	c.TrafficTotal = total.Int64
 	return c, nil
 }
 
@@ -295,23 +301,34 @@ func (s *Store) ListClients(ctx context.Context, f ClientFilter) ([]Client, int,
 	switch f.Sort {
 	case "created_at", "updated_at":
 		sortCol = "c." + f.Sort
-	case "last_seen":
-		sortCol = "last_seen"
+	case "enabled":
+		sortCol = "c.enabled"
+	case "last_seen", "traffic_today", "traffic_total", "unique_ips":
+		sortCol = f.Sort
+	case "quota":
+		sortCol = "q.used_bytes"
 	}
 	order := "ASC"
 	if strings.EqualFold(f.Order, "desc") {
 		order = "DESC"
 	}
-	limit := f.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	var q string
+	var qargs []any
+	if f.All {
+		q = clientSelect + whereSQL + fmt.Sprintf(" ORDER BY %s %s, c.username ASC", sortCol, order)
+		qargs = args
+	} else {
+		limit := f.Limit
+		if limit <= 0 || limit > 500 {
+			limit = 100
+		}
+		offset := f.Offset
+		if offset < 0 {
+			offset = 0
+		}
+		q = clientSelect + whereSQL + fmt.Sprintf(" ORDER BY %s %s, c.username ASC LIMIT ? OFFSET ?", sortCol, order)
+		qargs = append(append([]any{}, args...), limit, offset)
 	}
-	offset := f.Offset
-	if offset < 0 {
-		offset = 0
-	}
-	q := clientSelect + whereSQL + fmt.Sprintf(" ORDER BY %s %s LIMIT ? OFFSET ?", sortCol, order)
-	qargs := append(append([]any{}, args...), limit, offset)
 	rows, err := s.reader.QueryContext(ctx, q, qargs...)
 	if err != nil {
 		return nil, 0, err

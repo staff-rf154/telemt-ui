@@ -33,6 +33,11 @@ usage() {
   TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_API_URL,
   TELEMT_UI_ALLOWED_CIDRS, TELEMT_UI_TLS_MODE (none|selfsigned|custom),
   TELEMT_UI_TLS_CERT_SRC, TELEMT_UI_TLS_KEY_SRC, TELEMT_UI_ADMIN_PASSWORD.
+
+При интерактивной установке скрипт спросит: «Свой сертификат? (y/N)».
+  y — спросить пути к своим PEM; N — сгенерировать самоподписанный
+  в путь по умолчанию. Без TLS: введите none или задайте
+  TELEMT_UI_TLS_MODE=none для --non-interactive.
 EOF
 }
 
@@ -181,15 +186,30 @@ LINK_PORT="$(ask TELEMT_PUBLIC_PORT 'Порт для ссылок' '443')"
 TELEMT_API_URL="$(ask TELEMT_API_URL 'Адрес Control API telemt' 'http://telemt:9091')"
 TELEMT_UI_ALLOWED_CIDRS="$(ask TELEMT_UI_ALLOWED_CIDRS 'Разрешённые сети для UI' '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')"
 # Режим TLS сохраняется в .env; для старых установок определяем его по путям.
+# На свежей установке по умолчанию — самоподписанный сертификат.
 DEFAULT_TLS_MODE="$(current TELEMT_UI_TLS_MODE)"
 if [ -z "$DEFAULT_TLS_MODE" ]; then
-  case "$(current TELEMT_UI_TLS_CERT)" in
-    "") DEFAULT_TLS_MODE=none ;;
-    *custom-cert*) DEFAULT_TLS_MODE=custom ;;
-    *) DEFAULT_TLS_MODE=selfsigned ;;
+  if [ -f "$ENV_FILE" ]; then
+    case "$(current TELEMT_UI_TLS_CERT)" in
+      "") DEFAULT_TLS_MODE=none ;;
+      *custom-cert*) DEFAULT_TLS_MODE=custom ;;
+      *) DEFAULT_TLS_MODE=selfsigned ;;
+    esac
+  else
+    DEFAULT_TLS_MODE=selfsigned
+  fi
+fi
+if [ "$NON_INTERACTIVE" -eq 1 ] || [ ! -t 0 ]; then
+  TLS_MODE="$DEFAULT_TLS_MODE"
+else
+  if [ "$DEFAULT_TLS_MODE" = custom ]; then OWN_DEFAULT=y; else OWN_DEFAULT=n; fi
+  OWN_CERT="$(ask TELEMT_UI_TLS_CUSTOM 'Свой сертификат? (y/N — самоподписанный, или none)' "$OWN_DEFAULT")"
+  case "$OWN_CERT" in
+    y|Y|yes|YES|да|Да|д) TLS_MODE=custom ;;
+    none|NONE|no-tls) TLS_MODE=none ;;
+    *) TLS_MODE=selfsigned ;;
   esac
 fi
-TLS_MODE="$(ask TELEMT_UI_TLS_MODE 'TLS (none|selfsigned|custom)' "$DEFAULT_TLS_MODE")"
 TLS_DOMAIN="$(ask TELEMT_TLS_DOMAIN 'Домен маскировки Fake-TLS' 'petrovich.ru')"
 
 case "$LINK_PORT" in
