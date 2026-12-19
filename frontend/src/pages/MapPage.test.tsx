@@ -149,6 +149,7 @@ function makePoint(overrides: Partial<MapPoint>): MapPoint {
     ip: '203.0.113.10',
     country_code: 'RU',
     country_name: 'Россия',
+    city: 'Москва',
     asn: 64501,
     operator: 'Operator',
     latitude: 55.7,
@@ -222,6 +223,9 @@ describe('MapPage', () => {
   it('сохраняет карту при выборе клиента, рисует линию и открывает карточку точки', async () => {
     let resolveAlice: ((value: MapPointsResponse) => void) | null = null;
     apiMock.get.mockImplementation((url: string) => {
+      if (url.includes('/api/map/address')) {
+        return Promise.resolve({ address: 'Красный проспект, 1', street: 'Красный проспект', house: '1' });
+      }
       if (url.includes('client_id=c1')) {
         return new Promise<MapPointsResponse>((resolve) => {
           resolveAlice = resolve;
@@ -266,6 +270,10 @@ describe('MapPage', () => {
         .at(-1);
       expect(marker?.popupOpen).toBe(true);
       expect(marker?.inner().classList.contains('map-marker_selected')).toBe(true);
+      const text = (marker?.popupContent as HTMLElement).textContent ?? '';
+      expect(text).toContain('Россия');
+      expect(text).toContain('Москва');
+      expect(text).toContain('Красный проспект, 1');
     });
     expect(firstButton.getAttribute('aria-pressed')).toBe('true');
     expect(leafletState.maps[0].panTo).toHaveBeenCalled();

@@ -29,7 +29,7 @@ func TestRefreshIPGeoUpdatesHistoryAndCache(t *testing.T) {
 			return GeoInfo{}
 		}
 		return GeoInfo{
-			CountryCode: "RU", CountryName: "Россия",
+			CountryCode: "RU", CountryName: "Россия", City: "Москва",
 			ASN: 64501, Operator: "New", Latitude: &lat, Longitude: &lon,
 		}
 	})
@@ -44,7 +44,7 @@ func TestRefreshIPGeoUpdatesHistoryAndCache(t *testing.T) {
 		t.Fatalf("list history: %+v err=%v", items, err)
 	}
 	got := items[0]
-	if got.CountryCode != "RU" || got.CountryName != "Россия" || got.ASN != 64501 || got.Operator != "New" {
+	if got.CountryCode != "RU" || got.CountryName != "Россия" || got.City != "Москва" || got.ASN != 64501 || got.Operator != "New" {
 		t.Fatalf("history not updated: %+v", got)
 	}
 	if got.Latitude == nil || got.Longitude == nil || *got.Latitude != lat || *got.Longitude != lon {
@@ -57,7 +57,7 @@ func TestRefreshIPGeoUpdatesHistoryAndCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get ip geo: %v", err)
 	}
-	if geo.CountryCode != "RU" || geo.ASN != 64501 || geo.Latitude == nil || *geo.Latitude != lat {
+	if geo.CountryCode != "RU" || geo.City != "Москва" || geo.ASN != 64501 || geo.Latitude == nil || *geo.Latitude != lat {
 		t.Fatalf("ip_geo not updated: %+v", geo)
 	}
 }

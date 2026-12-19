@@ -41,6 +41,7 @@ type Client struct {
 	Trusted   []string
 	Quota     ClientQuotaState
 
+	FirstSeenAt  *time.Time
 	LastSeenAt   *time.Time
 	LastIP       string
 	CountryCode  string
@@ -180,6 +181,7 @@ const clientSelect = `SELECT c.id, c.username, c.secret_enc, c.enabled, c.ad_tag
        c.created_at, c.updated_at, c.note,
        l.max_tcp_conns, l.max_unique_ips, l.data_quota_bytes, l.rate_limit_up_bps, l.rate_limit_down_bps, l.updated_at,
        q.period_start, q.used_bytes, q.updated_at,
+       (SELECT MIN(first_seen) FROM ip_history WHERE client_id = c.id) AS first_seen,
        (SELECT MAX(last_seen) FROM ip_history WHERE client_id = c.id) AS last_seen,
        (SELECT ip FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_ip,
        (SELECT country_code FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_cc,
@@ -213,6 +215,7 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 		period     sql.NullInt64
 		used       sql.NullInt64
 		quotaUpd   sql.NullInt64
+		firstSeen  sql.NullInt64
 		lastSeen   sql.NullInt64
 		lastIP     sql.NullString
 		lastCC     sql.NullString
@@ -226,7 +229,7 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 		&c.ID, &c.Username, &secret, &enabled, &adTag, &expires, &created, &updated, &note,
 		&maxTCP, &maxIPs, &quotaBytes, &rateUp, &rateDown, &limitsUpd,
 		&period, &used, &quotaUpd,
-		&lastSeen, &lastIP, &lastCC, &lastCN, &lastOp, &uniqueIPs, &today, &total,
+		&firstSeen, &lastSeen, &lastIP, &lastCC, &lastCN, &lastOp, &uniqueIPs, &today, &total,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -261,6 +264,10 @@ func scanClient(row interface{ Scan(...any) error }) (Client, error) {
 	}
 	if quotaUpd.Valid {
 		c.Quota.UpdatedAt = time.Unix(quotaUpd.Int64, 0).UTC()
+	}
+	if firstSeen.Valid {
+		t := time.Unix(firstSeen.Int64, 0).UTC()
+		c.FirstSeenAt = &t
 	}
 	if lastSeen.Valid {
 		t := time.Unix(lastSeen.Int64, 0).UTC()

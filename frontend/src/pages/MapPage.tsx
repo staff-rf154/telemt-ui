@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Card, Label, Select } from '@gravity-ui/uikit';
 import L from 'leaflet';
 import { api } from '../api/client';
-import type { MapPoint, MapPointsResponse } from '../api/types';
+import type { MapAddressResponse, MapPoint, MapPointsResponse } from '../api/types';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '../components/States';
 import { countryFlag, countryLabel, formatDateTime } from '../lib/format';
@@ -31,19 +31,25 @@ function pointGeo(point: MapPoint): string {
   return flag ? `${flag} ${country}` : country;
 }
 
-function addTooltipLine(root: HTMLElement, label: string, value: string) {
+function pointCity(point: MapPoint): string {
+  return point.city?.trim() || '—';
+}
+
+function addTooltipLine(root: HTMLElement, label: string, value: string, valueClass?: string): HTMLSpanElement {
   const row = document.createElement('div');
   row.className = 'map-tooltip__row';
   const labelEl = document.createElement('span');
   labelEl.className = 'map-tooltip__label';
   labelEl.textContent = label;
   const valueEl = document.createElement('span');
+  if (valueClass) valueEl.className = valueClass;
   valueEl.textContent = value;
   row.append(labelEl, valueEl);
   root.appendChild(row);
+  return valueEl;
 }
 
-function buildPointInfo(point: MapPoint, sequence?: number): HTMLElement {
+function buildPointInfo(point: MapPoint, sequence?: number, address?: string): HTMLElement {
   const root = document.createElement('div');
   root.className = 'map-tooltip';
   const title = document.createElement('div');
@@ -51,7 +57,9 @@ function buildPointInfo(point: MapPoint, sequence?: number): HTMLElement {
   title.textContent = sequence ? `${sequence}. ${point.username}` : point.username;
   root.appendChild(title);
   addTooltipLine(root, 'IP', displayIp(point));
-  addTooltipLine(root, 'Гео', pointGeo(point));
+  addTooltipLine(root, 'Страна', pointGeo(point));
+  addTooltipLine(root, 'Город', pointCity(point));
+  addTooltipLine(root, 'Адрес', address ?? '—', 'map-tooltip__address-value');
   if (point.asn) {
     addTooltipLine(root, 'ASN', point.operator ? `AS${point.asn} · ${point.operator}` : `AS${point.asn}`);
   }
@@ -127,6 +135,42 @@ export function MapPage() {
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
   const markersRef = useRef<Map<string, MarkerEntry>>(new Map());
+  const addressCacheRef = useRef<Map<string, string>>(new Map());
+  const addressPendingRef = useRef<Set<string>>(new Set());
+  const addressElsRef = useRef<Map<string, HTMLElement>>(new Map());
+
+  const applyAddress = (key: string, text: string) => {
+    const element = addressElsRef.current.get(key);
+    if (element) element.textContent = text;
+  };
+
+  const loadAddress = (key: string, point: MapPoint) => {
+    const cached = addressCacheRef.current.get(key);
+    if (cached !== undefined) {
+      applyAddress(key, cached);
+      return;
+    }
+    if (addressPendingRef.current.has(key)) return;
+    addressPendingRef.current.add(key);
+    const params = new URLSearchParams({
+      lat: String(point.latitude),
+      lon: String(point.longitude),
+    });
+    void api
+      .get<MapAddressResponse>(`/api/map/address?${params.toString()}`)
+      .then((result) => {
+        const text =
+          (result.address || [result.street, result.house].filter(Boolean).join(', ')).trim() || 'Адрес не определён';
+        addressCacheRef.current.set(key, text);
+        applyAddress(key, text);
+      })
+      .catch(() => {
+        applyAddress(key, 'Адрес не определён');
+      })
+      .finally(() => {
+        addressPendingRef.current.delete(key);
+      });
+  };
 
   useEffect(() => {
     setSelectedKey(null);
@@ -159,6 +203,7 @@ export function MapPage() {
     if (!map || !layer) return;
     layer.clearLayers();
     markersRef.current.clear();
+    addressElsRef.current.clear();
     if (points.length === 0) return;
 
     const coords: L.LatLngTuple[] = points.map((p) => [p.latitude, p.longitude]);
@@ -210,17 +255,26 @@ export function MapPage() {
         }),
         zIndexOffset: point.active ? 1000 : 0,
       });
-      marker.bindTooltip(buildPointInfo(point, sequence), {
+      const cachedAddress = addressCacheRef.current.get(key);
+      marker.bindTooltip(buildPointInfo(point, sequence, cachedAddress), {
         direction: 'top',
         offset: [0, -size / 2],
         opacity: 1,
       });
-      marker.bindPopup(buildPointInfo(point, sequence), {
+      const popup = buildPointInfo(point, sequence, cachedAddress ?? 'Загрузка…');
+      const addressEl = popup.querySelector('.map-tooltip__address-value');
+      if (addressEl instanceof HTMLElement) {
+        addressElsRef.current.set(key, addressEl);
+      }
+      marker.bindPopup(popup, {
         closeButton: true,
         autoClose: true,
         className: 'map-popup',
       });
-      marker.on('click', () => setSelectedKey(key));
+      marker.on('click', () => {
+        setSelectedKey(key);
+        loadAddress(key, point);
+      });
       marker.on('popupclose', () => setSelectedKey((prev) => (prev === key ? null : prev)));
       marker.addTo(layer);
       markersRef.current.set(key, { marker, active: point.active });
@@ -252,8 +306,9 @@ export function MapPage() {
     }
   }, [selectedKey, points, selected]);
 
-  const focusPoint = (key: string) => {
+  const focusPoint = (key: string, point: MapPoint) => {
     setSelectedKey(key);
+    loadAddress(key, point);
     const entry = markersRef.current.get(key);
     if (!entry) return;
     entry.marker.openPopup();
@@ -340,13 +395,14 @@ export function MapPage() {
                         type="button"
                         className={`map-sequence__item${point.active ? ' map-sequence__item_active' : ''}${isSelected ? ' map-sequence__item_selected' : ''}`}
                         aria-pressed={isSelected}
-                        onClick={() => focusPoint(key)}
+                        onClick={() => focusPoint(key, point)}
                       >
                         <span className="map-sequence__num">{index + 1}</span>
                         <span className="map-sequence__body">
                           <span className="map-sequence__ip mono">{displayIp(point)}</span>
                           <span className="map-sequence__meta">
                             {pointGeo(point)}
+                            {point.city ? ` · ${point.city}` : ''}
                             {point.asn ? ` · AS${point.asn}${point.operator ? ` ${point.operator}` : ''}` : ''}
                           </span>
                           <span className="map-sequence__time">

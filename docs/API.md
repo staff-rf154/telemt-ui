@@ -108,6 +108,7 @@ IP берётся из `RemoteAddr`. Если запрос пришёл с до�
 | GET | `/api/settings/geoip` | вход | `{available, build_time?, city, asn, update?}` — статус баз GeoIP и автообновления |
 | POST | `/api/settings/geoip/upload` | admin | multipart `kind=city\|asn`, `file` (`.mmdb`, до 300 МиБ) → `{ok, kind, database_type, enriched, settings, warning?}` |
 | GET | `/api/map/points` | вход | `?client_id=&days=30` → `{points, clients, total, truncated, days, client_id?}` |
+| GET | `/api/map/address` | вход | `?lat=&lon=` → `{address, street?, house?, city?, country?}` — обратное геокодирование (Nominatim, кеш) |
 
 `mode` для TLS: `none`, `selfsigned`, `custom`. Режим из БД важнее env
 (`TELEMT_UI_TLS_CERT/KEY`); `cert` — subject/issuer/SAN/сроки/fingerprint.
@@ -141,8 +142,13 @@ combined `GeoLite2-City.mmdb`), затем split-базы sapics
 отсортированная по `first_seen ASC` (для линии последовательности). Для
 viewer без права показа IP поля `ip`/`ip_hidden` скрывают адрес. Поля точки:
 `client_id`, `username`, `ip?`, `ip_hidden?`, `country_code?`, `country_name?`,
-`asn?`, `operator?`, `latitude`, `longitude`, `first_seen`, `last_seen`,
-`active`.
+`city?`, `asn?`, `operator?`, `latitude`, `longitude`, `first_seen`,
+`last_seen`, `active`.
+Сети `10.54.0.0/16` и `172.54.0.0/16` считаются локальными: страна
+«Локальный», город «Новосибирск», координаты Новосибирска.
+`GET /api/map/address` возвращает улицу и дом по координатам через
+Nominatim (`format=jsonv2`, `zoom=18`, `addressdetails=1`), кешируя ответы
+в памяти; при недоступности upstream — 502 `geocode_failed`.
 
 Источники ссылок: `ui` → `env` → `telemt` → автоопределение. `preview` отдаётся
 только администратору.
@@ -209,12 +215,15 @@ telemt. При отсутствии или недоступности API воз
   "limits": { "max_tcp_conns": null, "max_unique_ips": null, "data_quota_bytes": null,
               "rate_limit_up_bps": null, "rate_limit_down_bps": null },
   "trusted": [], "quota": { "period_start": "...", "used_bytes": 0 },
-  "last_seen_at": "...", "last_ip": "203.0.113.10",
+  "first_seen_at": "...", "last_seen_at": "...", "last_ip": "203.0.113.10",
   "country_code": "DE", "country_name": "Germany", "operator": "Hetzner",
   "unique_ips": 3, "traffic_today": 1048576, "traffic_total": 1073741824,
   "current_connections": 2, "active_unique_ips": 1, "active_ips": ["203.0.113.10"]
 }
 ```
+
+`first_seen_at` и `last_seen_at` — первое и последнее появление IP в
+`ip_history` (период активности клиента).
 
 `traffic_today` — сумма `bytes_in + bytes_out` клиента за текущие сутки с 00:00
 по локальному времени сервера (из `traffic_daily`).

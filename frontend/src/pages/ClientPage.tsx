@@ -246,6 +246,14 @@ function OverviewTab({ client, link }: { client: Client; link?: string }) {
               </dd>
             </div>
             <div>
+              <dt>Время активности</dt>
+              <dd>
+                {client.first_seen_at
+                  ? `с ${formatDateTime(client.first_seen_at)} по ${formatDateTime(client.last_seen_at)}`
+                  : '—'}
+              </dd>
+            </div>
+            <div>
               <dt>Истекает</dt>
               <dd>{client.expires_at ? formatDateTime(client.expires_at) : 'Бессрочно'}</dd>
             </div>

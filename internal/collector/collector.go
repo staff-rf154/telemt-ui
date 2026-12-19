@@ -228,13 +228,13 @@ func (c *Collector) collect(ctx context.Context) error {
 		for _, ip := range ips {
 			info := c.geo.Lookup(ip)
 			_ = c.store.UpsertIPGeo(ctx, ip, store.GeoInfo{
-				CountryCode: info.CountryCode, CountryName: info.CountryName,
+				CountryCode: info.CountryCode, CountryName: info.CountryName, City: info.City,
 				ASN: info.ASN, Operator: info.Operator,
 				Latitude: info.Latitude, Longitude: info.Longitude,
 			})
 			if err := c.store.UpsertIPHistory(ctx, store.IPRecord{
 				ClientID: client.ID, IP: ip,
-				CountryCode: info.CountryCode, CountryName: info.CountryName,
+				CountryCode: info.CountryCode, CountryName: info.CountryName, City: info.City,
 				ASN: info.ASN, Operator: info.Operator,
 				Latitude: info.Latitude, Longitude: info.Longitude,
 				LastSeen: now,

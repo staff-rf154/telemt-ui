@@ -137,7 +137,7 @@ func TestResolverSplitSapicsLookupAndStatus(t *testing.T) {
 	}
 
 	v4 := r.Lookup("1.1.1.1")
-	if v4.CountryCode != "DE" || v4.ASN != 64500 || v4.Operator != "Test ASN" {
+	if v4.CountryCode != "DE" || v4.City != "Berlin" || v4.ASN != 64500 || v4.Operator != "Test ASN" {
 		t.Fatalf("v4 info = %+v", v4)
 	}
 	if v4.Latitude == nil || v4.Longitude == nil || math.Abs(*v4.Latitude-52.52) > 1e-4 || math.Abs(*v4.Longitude-13.405) > 1e-4 {
@@ -159,5 +159,25 @@ func TestResolverSplitSapicsLookupAndStatus(t *testing.T) {
 	combined := r.Lookup("203.0.113.10")
 	if combined.CountryCode != "RU" || combined.CountryName != "Россия" || combined.Latitude == nil || *combined.Latitude != 55.75 {
 		t.Fatalf("combined info = %+v", combined)
+	}
+}
+
+func TestLocalNovosibirskSubnets(t *testing.T) {
+	r := New(Paths{}, nil)
+	defer r.Close()
+	for _, ip := range []string{"10.54.0.1", "10.54.255.254", "172.54.1.1", "172.54.255.254"} {
+		info := r.Lookup(ip)
+		if !info.Local || info.CountryCode != "local" || info.CountryName != "Локальный" || info.City != "Новосибирск" {
+			t.Fatalf("%s info = %+v", ip, info)
+		}
+		if info.Latitude == nil || info.Longitude == nil || math.Abs(*info.Latitude-55.0084) > 1e-4 || math.Abs(*info.Longitude-82.9357) > 1e-4 {
+			t.Fatalf("%s coords = %v, %v", ip, info.Latitude, info.Longitude)
+		}
+	}
+	if info := r.Lookup("10.55.0.1"); !info.Local || info.City != "" || info.Latitude != nil {
+		t.Fatalf("other private info = %+v", info)
+	}
+	if info := r.Lookup("172.55.0.1"); info.Local || info.City != "" {
+		t.Fatalf("other public info = %+v", info)
 	}
 }

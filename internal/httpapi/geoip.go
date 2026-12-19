@@ -312,6 +312,7 @@ func (s *Server) handleUploadGeoIP(w http.ResponseWriter, r *http.Request) {
 			return store.GeoInfo{
 				CountryCode: info.CountryCode,
 				CountryName: info.CountryName,
+				City:        info.City,
 				ASN:         info.ASN,
 				Operator:    info.Operator,
 				Latitude:    info.Latitude,

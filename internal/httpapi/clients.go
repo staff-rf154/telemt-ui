@@ -43,6 +43,7 @@ type clientDTO struct {
 	Limits       clientLimitsDTO `json:"limits"`
 	Trusted      []string        `json:"trusted,omitempty"`
 	Quota        quotaDTO        `json:"quota"`
+	FirstSeenAt  *time.Time      `json:"first_seen_at,omitempty"`
 	LastSeenAt   *time.Time      `json:"last_seen_at,omitempty"`
 	LastIP       string          `json:"last_ip,omitempty"`
 	CountryCode  string          `json:"country_code,omitempty"`
@@ -137,6 +138,7 @@ func (s *Server) clientDTO(r *http.Request, c store.Client, stats map[string]act
 			RateLimitDownBPS: c.Limits.RateLimitDownBPS,
 		},
 		Quota:       quotaDTO{PeriodStart: c.Quota.PeriodStart, UsedBytes: c.Quota.UsedBytes},
+		FirstSeenAt: c.FirstSeenAt,
 		LastSeenAt:  c.LastSeenAt,
 		CountryCode: c.CountryCode, CountryName: c.CountryName, Operator: c.Operator,
 		UniqueIPs:    c.UniqueIPs,

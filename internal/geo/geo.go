@@ -30,11 +30,30 @@ const (
 type Info struct {
 	CountryCode string
 	CountryName string
+	City        string
 	ASN         int64
 	Operator    string
 	Latitude    *float64
 	Longitude   *float64
 	Local       bool
+}
+
+var (
+	novosibirskPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("10.54.0.0/16"),
+		netip.MustParsePrefix("172.54.0.0/16"),
+	}
+	novosibirskLat = 55.0084
+	novosibirskLon = 82.9357
+)
+
+func isNovosibirskLocal(addr netip.Addr) bool {
+	for _, prefix := range novosibirskPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // DBStatus describes a geolocation database file.
@@ -414,6 +433,17 @@ func (r *Resolver) Lookup(ipStr string) Info {
 		return Info{}
 	}
 	addr = addr.Unmap()
+	if isNovosibirskLocal(addr) {
+		lat, lon := novosibirskLat, novosibirskLon
+		return Info{
+			CountryCode: "local",
+			CountryName: "Локальный",
+			City:        "Новосибирск",
+			Latitude:    &lat,
+			Longitude:   &lon,
+			Local:       true,
+		}
+	}
 	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsUnspecified() {
 		return Info{CountryCode: "local", CountryName: "Локальный", Local: true}
 	}
@@ -467,6 +497,9 @@ func lookupCity(db *maxminddb.Reader, ip net.IP, out *Info) {
 				ISOCode string            `maxminddb:"iso_code"`
 				Names   map[string]string `maxminddb:"names"`
 			} `maxminddb:"country"`
+			City struct {
+				Names map[string]string `maxminddb:"names"`
+			} `maxminddb:"city"`
 			Location struct {
 				Latitude  float64 `maxminddb:"latitude"`
 				Longitude float64 `maxminddb:"longitude"`
@@ -479,6 +512,10 @@ func lookupCity(db *maxminddb.Reader, ip net.IP, out *Info) {
 		out.CountryName = rec.Country.Names["ru"]
 		if out.CountryName == "" {
 			out.CountryName = rec.Country.Names["en"]
+		}
+		out.City = rec.City.Names["ru"]
+		if out.City == "" {
+			out.City = rec.City.Names["en"]
 		}
 		if rec.Location.Latitude != 0 || rec.Location.Longitude != 0 {
 			lat, lon := rec.Location.Latitude, rec.Location.Longitude
@@ -498,6 +535,7 @@ func lookupCity(db *maxminddb.Reader, ip net.IP, out *Info) {
 		return
 	}
 	out.CountryCode = rec.CountryCode
+	out.City = rec.City
 	if rec.Latitude != 0 || rec.Longitude != 0 {
 		lat, lon := float64(rec.Latitude), float64(rec.Longitude)
 		out.Latitude = &lat

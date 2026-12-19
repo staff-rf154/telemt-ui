@@ -11,6 +11,7 @@ import (
 type GeoInfo struct {
 	CountryCode string
 	CountryName string
+	City        string
 	ASN         int64
 	Operator    string
 	Latitude    *float64
@@ -24,6 +25,7 @@ type IPRecord struct {
 	IP          string
 	CountryCode string
 	CountryName string
+	City        string
 	ASN         int64
 	Operator    string
 	Latitude    *float64
@@ -46,17 +48,18 @@ func (s *Store) UpsertIPHistory(ctx context.Context, rec IPRecord) error {
 	}
 	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO ip_history (client_id, ip, country_code, country_name, asn, operator, latitude, longitude, first_seen, last_seen)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO ip_history (client_id, ip, country_code, country_name, city, asn, operator, latitude, longitude, first_seen, last_seen)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(client_id, ip) DO UPDATE SET
 			   country_code = excluded.country_code,
 			   country_name = excluded.country_name,
+			   city = excluded.city,
 			   asn = excluded.asn,
 			   operator = excluded.operator,
 			   latitude = excluded.latitude,
 			   longitude = excluded.longitude,
 			   last_seen = excluded.last_seen`,
-			rec.ClientID, rec.IP, nullString(rec.CountryCode), nullString(rec.CountryName), nullASN(rec.ASN),
+			rec.ClientID, rec.IP, nullString(rec.CountryCode), nullString(rec.CountryName), nullString(rec.City), nullASN(rec.ASN),
 			nullString(rec.Operator), nullFloat64(rec.Latitude), nullFloat64(rec.Longitude),
 			rec.FirstSeen.Unix(), rec.LastSeen.Unix())
 		return err
@@ -72,7 +75,7 @@ func (s *Store) ListIPHistory(ctx context.Context, clientID string, limit, offse
 		offset = 0
 	}
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT id, COALESCE(client_id, ''), ip, COALESCE(country_code, ''), COALESCE(country_name, ''),
+		`SELECT id, COALESCE(client_id, ''), ip, COALESCE(country_code, ''), COALESCE(country_name, ''), COALESCE(city, ''),
 		        COALESCE(asn, 0), COALESCE(operator, ''), latitude, longitude, first_seen, last_seen
 		 FROM ip_history WHERE client_id = ? ORDER BY last_seen DESC LIMIT ? OFFSET ?`,
 		clientID, limit, offset)
@@ -88,7 +91,7 @@ func (s *Store) ListIPHistory(ctx context.Context, clientID string, limit, offse
 			first    int64
 			last     int64
 		)
-		if err := rows.Scan(&r.ID, &r.ClientID, &r.IP, &r.CountryCode, &r.CountryName, &r.ASN, &r.Operator, &lat, &lon, &first, &last); err != nil {
+		if err := rows.Scan(&r.ID, &r.ClientID, &r.IP, &r.CountryCode, &r.CountryName, &r.City, &r.ASN, &r.Operator, &lat, &lon, &first, &last); err != nil {
 			return nil, err
 		}
 		r.Latitude = nullFloat64Ptr(lat)
@@ -107,9 +110,9 @@ func (s *Store) GetIPGeo(ctx context.Context, ip string) (GeoInfo, error) {
 		lat, lon sql.NullFloat64
 	)
 	err := s.reader.QueryRowContext(ctx,
-		`SELECT COALESCE(country_code, ''), COALESCE(country_name, ''), COALESCE(asn, 0), COALESCE(operator, ''), latitude, longitude
+		`SELECT COALESCE(country_code, ''), COALESCE(country_name, ''), COALESCE(city, ''), COALESCE(asn, 0), COALESCE(operator, ''), latitude, longitude
 		 FROM ip_geo WHERE ip = ?`, ip).
-		Scan(&g.CountryCode, &g.CountryName, &g.ASN, &g.Operator, &lat, &lon)
+		Scan(&g.CountryCode, &g.CountryName, &g.City, &g.ASN, &g.Operator, &lat, &lon)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GeoInfo{}, ErrNotFound
 	}
@@ -126,17 +129,18 @@ func (s *Store) UpsertIPGeo(ctx context.Context, ip string, g GeoInfo) error {
 	now := time.Now().UTC().Unix()
 	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO ip_geo (ip, country_code, country_name, asn, operator, latitude, longitude, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO ip_geo (ip, country_code, country_name, city, asn, operator, latitude, longitude, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(ip) DO UPDATE SET
 			   country_code = excluded.country_code,
 			   country_name = excluded.country_name,
+			   city = excluded.city,
 			   asn = excluded.asn,
 			   operator = excluded.operator,
 			   latitude = excluded.latitude,
 			   longitude = excluded.longitude,
 			   updated_at = excluded.updated_at`,
-			ip, nullString(g.CountryCode), nullString(g.CountryName), nullASN(g.ASN), nullString(g.Operator),
+			ip, nullString(g.CountryCode), nullString(g.CountryName), nullString(g.City), nullASN(g.ASN), nullString(g.Operator),
 			nullFloat64(g.Latitude), nullFloat64(g.Longitude), now)
 		return err
 	})
@@ -375,6 +379,7 @@ type MapPoint struct {
 	IP          string
 	CountryCode string
 	CountryName string
+	City        string
 	ASN         int64
 	Operator    string
 	Latitude    *float64
@@ -405,7 +410,7 @@ func scanMapPoints(rows *sql.Rows) ([]MapPoint, error) {
 			lat, lon    sql.NullFloat64
 			first, last int64
 		)
-		if err := rows.Scan(&p.ClientID, &p.Username, &p.IP, &p.CountryCode, &p.CountryName,
+		if err := rows.Scan(&p.ClientID, &p.Username, &p.IP, &p.CountryCode, &p.CountryName, &p.City,
 			&p.ASN, &p.Operator, &lat, &lon, &first, &last); err != nil {
 			return nil, err
 		}
@@ -439,11 +444,12 @@ func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, sinc
 			return nil, 0, err
 		}
 		inner := `SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, '') AS country_code,
-		        COALESCE(h.country_name, '') AS country_name, COALESCE(h.asn, 0) AS asn,
-		        COALESCE(h.operator, '') AS operator, h.latitude, h.longitude, h.first_seen, h.last_seen,
+		        COALESCE(h.country_name, '') AS country_name, COALESCE(h.city, '') AS city,
+		        COALESCE(h.asn, 0) AS asn, COALESCE(h.operator, '') AS operator,
+		        h.latitude, h.longitude, h.first_seen, h.last_seen,
 		        ROW_NUMBER() OVER (PARTITION BY h.client_id ORDER BY h.last_seen DESC, h.first_seen DESC, h.ip DESC) AS rn
 		 FROM ip_history h JOIN clients c ON c.id = h.client_id` + where
-		query := `SELECT client_id, username, ip, country_code, country_name, asn, operator,
+		query := `SELECT client_id, username, ip, country_code, country_name, city, asn, operator,
 		        latitude, longitude, first_seen, last_seen
 		 FROM (` + inner + `) sub WHERE sub.rn = 1
 		 ORDER BY sub.last_seen DESC, sub.username ASC, sub.ip ASC LIMIT ?`
@@ -466,7 +472,7 @@ func (s *Store) ListMapPointsFiltered(ctx context.Context, clientID string, sinc
 		return nil, 0, err
 	}
 	rows, err := s.reader.QueryContext(ctx,
-		`SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, ''), COALESCE(h.country_name, ''),
+		`SELECT h.client_id, c.username, h.ip, COALESCE(h.country_code, ''), COALESCE(h.country_name, ''), COALESCE(h.city, ''),
 		        COALESCE(h.asn, 0), COALESCE(h.operator, ''), h.latitude, h.longitude, h.first_seen, h.last_seen`+
 			from+` ORDER BY h.first_seen ASC, h.last_seen ASC, h.ip ASC LIMIT ?`,
 		append(append([]any{}, args...), limit)...)
@@ -530,7 +536,7 @@ func (s *Store) RefreshIPGeo(ctx context.Context, lookup func(string) GeoInfo) (
 			return 0, err
 		}
 		g := lookup(ip)
-		if g.CountryCode == "" && g.CountryName == "" && g.ASN == 0 && g.Operator == "" && g.Latitude == nil && g.Longitude == nil {
+		if g.CountryCode == "" && g.CountryName == "" && g.City == "" && g.ASN == 0 && g.Operator == "" && g.Latitude == nil && g.Longitude == nil {
 			continue
 		}
 		updates = append(updates, update{ip: ip, g: g})
@@ -550,6 +556,7 @@ func (s *Store) RefreshIPGeo(ctx context.Context, lookup func(string) GeoInfo) (
 			`UPDATE ip_history SET
 			   country_code = COALESCE(NULLIF(?, ''), country_code),
 			   country_name = COALESCE(NULLIF(?, ''), country_name),
+			   city = COALESCE(NULLIF(?, ''), city),
 			   asn = CASE WHEN ? > 0 THEN ? ELSE asn END,
 			   operator = COALESCE(NULLIF(?, ''), operator),
 			   latitude = COALESCE(?, latitude),
@@ -560,11 +567,12 @@ func (s *Store) RefreshIPGeo(ctx context.Context, lookup func(string) GeoInfo) (
 		}
 		defer histStmt.Close()
 		geoStmt, err := tx.PrepareContext(ctx,
-			`INSERT INTO ip_geo (ip, country_code, country_name, asn, operator, latitude, longitude, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO ip_geo (ip, country_code, country_name, city, asn, operator, latitude, longitude, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(ip) DO UPDATE SET
 			   country_code = COALESCE(NULLIF(excluded.country_code, ''), ip_geo.country_code),
 			   country_name = COALESCE(NULLIF(excluded.country_name, ''), ip_geo.country_name),
+			   city = COALESCE(NULLIF(excluded.city, ''), ip_geo.city),
 			   asn = CASE WHEN excluded.asn > 0 THEN excluded.asn ELSE ip_geo.asn END,
 			   operator = COALESCE(NULLIF(excluded.operator, ''), ip_geo.operator),
 			   latitude = COALESCE(excluded.latitude, ip_geo.latitude),
@@ -577,12 +585,12 @@ func (s *Store) RefreshIPGeo(ctx context.Context, lookup func(string) GeoInfo) (
 		for _, item := range updates {
 			g := item.g
 			if _, err := histStmt.ExecContext(ctx,
-				g.CountryCode, g.CountryName, g.ASN, g.ASN, g.Operator,
+				g.CountryCode, g.CountryName, g.City, g.ASN, g.ASN, g.Operator,
 				nullFloat64(g.Latitude), nullFloat64(g.Longitude), item.ip); err != nil {
 				return err
 			}
 			if _, err := geoStmt.ExecContext(ctx,
-				item.ip, nullString(g.CountryCode), nullString(g.CountryName), nullASN(g.ASN),
+				item.ip, nullString(g.CountryCode), nullString(g.CountryName), nullString(g.City), nullASN(g.ASN),
 				nullString(g.Operator), nullFloat64(g.Latitude), nullFloat64(g.Longitude), now); err != nil {
 				return err
 			}

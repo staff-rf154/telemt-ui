@@ -72,6 +72,7 @@ export interface Client {
   limits: ClientLimits;
   trusted?: string[];
   quota: ClientQuota;
+  first_seen_at?: string;
   last_seen_at?: string;
   last_ip?: string;
   country_code?: string;
@@ -539,6 +540,7 @@ export interface MapPoint {
   ip_hidden?: boolean;
   country_code?: string;
   country_name?: string;
+  city?: string;
   asn?: number;
   operator?: string;
   latitude: number;
@@ -552,6 +554,14 @@ export interface MapClientOption {
   id: string;
   username: string;
   points: number;
+}
+
+export interface MapAddressResponse {
+  address: string;
+  street?: string;
+  house?: string;
+  city?: string;
+  country?: string;
 }
 
 export interface MapPointsResponse {

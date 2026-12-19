@@ -66,6 +66,10 @@ type Server struct {
 	tlsEnabled bool
 	tlsFetched time.Time
 	tlsValid   bool
+
+	reverseMu    sync.Mutex
+	reverseCache map[string]reverseAddress
+	reverseURL   string
 }
 
 // New creates the API server.
@@ -154,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/settings/geoip/upload", s.requireAdmin(s.handleUploadGeoIP))
 
 	mux.Handle("GET /api/map/points", s.requireAuth(s.handleMapPoints))
+	mux.Handle("GET /api/map/address", s.requireAuth(s.handleMapAddress))
 
 	mux.Handle("GET /api/telemt/status", s.requireAuth(s.handleTelemtStatus))
 	mux.Handle("POST /api/telemt/restart", s.requireAdmin(s.handleTelemtRestart))

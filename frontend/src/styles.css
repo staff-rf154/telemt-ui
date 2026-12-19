@@ -1669,6 +1669,11 @@ code,
   min-width: 38px;
 }
 
+.map-tooltip__address-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .map-tooltip__active {
   margin-top: 4px;
   color: #1b7f3a;
