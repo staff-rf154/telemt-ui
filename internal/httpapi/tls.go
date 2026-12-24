@@ -46,7 +46,7 @@ func (s *Server) currentTLSMode(ctx context.Context) (mode, source string) {
 		}
 		return "selfsigned", "env"
 	}
-	return "none", "none"
+	return "selfsigned", "default"
 }
 
 func (s *Server) tlsStatus(ctx context.Context) tlsSettingsDTO {
@@ -85,10 +85,10 @@ func (s *Server) handleSetTLSSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	mode := strings.ToLower(strings.TrimSpace(body.Mode))
 	switch mode {
-	case "none", "selfsigned", "custom":
+	case "selfsigned", "custom":
 	default:
 		writeFieldErr(w, http.StatusBadRequest, "Проверьте режим", map[string]string{
-			"mode": "Допустимо: none, selfsigned, custom",
+			"mode": "Допустимо: selfsigned, custom",
 		})
 		return
 	}

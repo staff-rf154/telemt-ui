@@ -159,3 +159,57 @@ func TestClientDTOActiveStatsVisibility(t *testing.T) {
 		t.Fatalf("unavailable stats must be null: %+v", dto)
 	}
 }
+
+func TestHandleClientIPsReturnsSeparateConnections(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+
+	ctx := context.Background()
+	client, err := srv.store.CreateClient(ctx, store.Client{Username: "alice", Enabled: true})
+	if err != nil {
+		t.Fatalf("create client: %v", err)
+	}
+	old := time.Now().UTC().Add(-time.Hour)
+	fresh := time.Now().UTC()
+	if _, err := srv.store.InsertIPHistory(ctx, store.IPRecord{ClientID: client.ID, IP: "203.0.113.10", FirstSeen: old, LastSeen: old}); err != nil {
+		t.Fatalf("insert old: %v", err)
+	}
+	if _, err := srv.store.InsertIPHistory(ctx, store.IPRecord{ClientID: client.ID, IP: "203.0.113.10", FirstSeen: fresh, LastSeen: fresh}); err != nil {
+		t.Fatalf("insert fresh: %v", err)
+	}
+
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"data":[{"username":"alice","active_unique_ips":1,"active_unique_ips_list":["203.0.113.10"]}]}`))
+	}))
+	defer fake.Close()
+	srv.telemt = telemtclient.New(fake.URL, "token", time.Second)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/clients/"+client.ID+"/ips", nil)
+	req.SetPathValue("id", client.ID)
+	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "admin"}))
+	rec := httptest.NewRecorder()
+	srv.handleClientIPs(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		IPs []struct {
+			ID     int64  `json:"id"`
+			IP     string `json:"ip"`
+			Active bool   `json:"active"`
+		} `json:"ips"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.IPs) != 2 {
+		t.Fatalf("ips count = %d, want 2", len(resp.IPs))
+	}
+	if !resp.IPs[0].Active || resp.IPs[1].Active {
+		t.Fatalf("only latest row must be active: %+v", resp.IPs)
+	}
+	if resp.IPs[0].ID == 0 || resp.IPs[0].ID == resp.IPs[1].ID {
+		t.Fatalf("ids must be unique: %+v", resp.IPs)
+	}
+}

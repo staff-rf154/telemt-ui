@@ -31,13 +31,13 @@ usage() {
 Переменные для --non-interactive:
   TELEMT_UI_PORT, TELEMT_UI_CONTAINER_PORT, TELEMT_UI_BASE_URL,
   TELEMT_PUBLIC_HOST, TELEMT_PUBLIC_PORT, TELEMT_API_URL,
-  TELEMT_UI_ALLOWED_CIDRS, TELEMT_UI_TLS_MODE (none|selfsigned|custom),
+  TELEMT_UI_ALLOWED_CIDRS, TELEMT_UI_TLS_MODE (selfsigned|custom),
   TELEMT_UI_TLS_CERT_SRC, TELEMT_UI_TLS_KEY_SRC, TELEMT_UI_ADMIN_PASSWORD.
 
-При интерактивной установке скрипт спросит: «Свой сертификат? (y/N)».
-  y — спросить пути к своим PEM; N — сгенерировать самоподписанный
-  в путь по умолчанию. Без TLS: введите none или задайте
-  TELEMT_UI_TLS_MODE=none для --non-interactive.
+Сертификаты: панель всегда работает только по HTTPS. Установщик ищет
+готовую пару PEM в ./ssl (fullchain.pem+privkey.pem, cert.pem+privkey.pem
+или cert.pem+key.pem) и копирует её в deploy/data/tls/custom-*.pem.
+Если пары нет — генерируется самоподписанный сертификат в deploy/data/tls/.
 EOF
 }
 
@@ -180,35 +180,49 @@ CONTAINER_PORT="$(ask TELEMT_UI_CONTAINER_PORT 'Порт UI внутри кон�
 DEFAULT_UI_PORT="$(current TELEMT_UI_PORT)"
 [ -n "$DEFAULT_UI_PORT" ] || DEFAULT_UI_PORT="$CONTAINER_PORT"
 UI_PORT="$(ask TELEMT_UI_PORT 'Порт UI на хосте (публикация)' "$DEFAULT_UI_PORT")"
-TELEMT_UI_BASE_URL="$(ask TELEMT_UI_BASE_URL 'Внешний адрес UI' "http://localhost:$UI_PORT")"
+TELEMT_UI_BASE_URL="$(ask TELEMT_UI_BASE_URL 'Внешний адрес UI' "https://localhost:$UI_PORT")"
+TELEMT_UI_BASE_URL="${TELEMT_UI_BASE_URL%/}"
+case "$TELEMT_UI_BASE_URL" in
+  https://*) ;;
+  http://*) TELEMT_UI_BASE_URL="https://${TELEMT_UI_BASE_URL#http://}" ;;
+  *) TELEMT_UI_BASE_URL="https://${TELEMT_UI_BASE_URL#//}" ;;
+esac
+base_host="${TELEMT_UI_BASE_URL#https://}"
+base_host="${base_host%%/*}"
+if [ -z "$base_host" ] || [ "${base_host#:}" != "$base_host" ]; then
+  TELEMT_UI_BASE_URL="https://localhost:$UI_PORT"
+fi
 LINK_HOST="$(ask TELEMT_PUBLIC_HOST 'Адрес для ссылок (домен или IP)' "$(detect_host)")"
 LINK_PORT="$(ask TELEMT_PUBLIC_PORT 'Порт для ссылок' '443')"
 TELEMT_API_URL="$(ask TELEMT_API_URL 'Адрес Control API telemt' 'http://telemt:9091')"
 TELEMT_UI_ALLOWED_CIDRS="$(ask TELEMT_UI_ALLOWED_CIDRS 'Разрешённые сети для UI' '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')"
-# Режим TLS сохраняется в .env; для старых установок определяем его по путям.
-# На свежей установке по умолчанию — самоподписанный сертификат.
-DEFAULT_TLS_MODE="$(current TELEMT_UI_TLS_MODE)"
-if [ -z "$DEFAULT_TLS_MODE" ]; then
-  if [ -f "$ENV_FILE" ]; then
-    case "$(current TELEMT_UI_TLS_CERT)" in
-      "") DEFAULT_TLS_MODE=none ;;
-      *custom-cert*) DEFAULT_TLS_MODE=custom ;;
-      *) DEFAULT_TLS_MODE=selfsigned ;;
-    esac
-  else
-    DEFAULT_TLS_MODE=selfsigned
-  fi
+# Панель всегда работает только по HTTPS. Готовая пара ищется в ./ssl
+# (или в TELEMT_UI_TLS_CERT_SRC/KEY_SRC), иначе генерируется самоподписанная.
+TLS_SRC_CERT="$(current TELEMT_UI_TLS_CERT_SRC)"
+TLS_SRC_KEY="$(current TELEMT_UI_TLS_KEY_SRC)"
+if [ ! -f "$TLS_SRC_CERT" ] || [ ! -r "$TLS_SRC_CERT" ] || [ ! -s "$TLS_SRC_CERT" ] ||
+   [ ! -f "$TLS_SRC_KEY" ] || [ ! -r "$TLS_SRC_KEY" ] || [ ! -s "$TLS_SRC_KEY" ]; then
+  TLS_SRC_CERT=""
+  TLS_SRC_KEY=""
+  for pair in \
+    "$ROOT_DIR/ssl/fullchain.pem:$ROOT_DIR/ssl/privkey.pem" \
+    "$ROOT_DIR/ssl/cert.pem:$ROOT_DIR/ssl/privkey.pem" \
+    "$ROOT_DIR/ssl/cert.pem:$ROOT_DIR/ssl/key.pem"; do
+    cand_cert="${pair%%:*}"
+    cand_key="${pair#*:}"
+    if [ -f "$cand_cert" ] && [ -r "$cand_cert" ] && [ -s "$cand_cert" ] &&
+       [ -f "$cand_key" ] && [ -r "$cand_key" ] && [ -s "$cand_key" ]; then
+      TLS_SRC_CERT="$cand_cert"
+      TLS_SRC_KEY="$cand_key"
+      break
+    fi
+  done
 fi
-if [ "$NON_INTERACTIVE" -eq 1 ] || [ ! -t 0 ]; then
-  TLS_MODE="$DEFAULT_TLS_MODE"
+if [ -n "$TLS_SRC_CERT" ] && [ -n "$TLS_SRC_KEY" ]; then
+  TLS_MODE=custom
+  log "Сертификат и ключ найдены: $TLS_SRC_CERT, $TLS_SRC_KEY"
 else
-  if [ "$DEFAULT_TLS_MODE" = custom ]; then OWN_DEFAULT=y; else OWN_DEFAULT=n; fi
-  OWN_CERT="$(ask TELEMT_UI_TLS_CUSTOM 'Свой сертификат? (y/N — самоподписанный, или none)' "$OWN_DEFAULT")"
-  case "$OWN_CERT" in
-    y|Y|yes|YES|да|Да|д) TLS_MODE=custom ;;
-    none|NONE|no-tls) TLS_MODE=none ;;
-    *) TLS_MODE=selfsigned ;;
-  esac
+  TLS_MODE=selfsigned
 fi
 TLS_DOMAIN="$(ask TELEMT_TLS_DOMAIN 'Домен маскировки Fake-TLS' 'petrovich.ru')"
 
@@ -229,8 +243,8 @@ for pair in "TELEMT_UI_PORT:$UI_PORT" "TELEMT_UI_CONTAINER_PORT:$CONTAINER_PORT"
   fi
 done
 case "$TLS_MODE" in
-  none|selfsigned|custom) ;;
-  *) die "TELEMT_UI_TLS_MODE должен быть none|selfsigned|custom" ;;
+  selfsigned|custom) ;;
+  *) die "TELEMT_UI_TLS_MODE должен быть selfsigned|custom" ;;
 esac
 
 gen_secret() { openssl rand -base64 32 | tr -d '\n'; }
@@ -276,15 +290,13 @@ TELEMT_UI_TLS_CERT=""
 TELEMT_UI_TLS_KEY=""
 src_cert=""
 src_key=""
+mkdir -p "$DEPLOY_DIR/data/tls"
 case "$TLS_MODE" in
-  none)
-    ;;
   selfsigned)
-    mkdir -p "$DEPLOY_DIR/data/tls"
     cert="$DEPLOY_DIR/data/tls/cert.pem"
     key="$DEPLOY_DIR/data/tls/key.pem"
     if [ "$FORCE" -eq 1 ] || [ ! -s "$cert" ] || [ ! -s "$key" ]; then
-      log "Генерация самоподписанного сертификата"
+      log "Генерация самоподписанного сертификата в $DEPLOY_DIR/data/tls"
       san="DNS:${LINK_HOST:-localhost}"
       case "${LINK_HOST:-}" in
         *[!0-9.]*) ;;
@@ -294,27 +306,22 @@ case "$TLS_MODE" in
         -keyout "$key" -out "$cert" \
         -subj "/CN=${LINK_HOST:-localhost}" \
         -addext "subjectAltName=${san}" >/dev/null 2>&1
+      chmod 644 "$cert"
+      chmod 600 "$key"
     fi
     TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/cert.pem"
     TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/key.pem"
     ;;
   custom)
-    src_cert="$(ask TELEMT_UI_TLS_CERT_SRC 'Путь к сертификату (PEM)' '')"
-    src_key="$(ask TELEMT_UI_TLS_KEY_SRC 'Путь к ключу (PEM)' '')"
+    src_cert="$TLS_SRC_CERT"
+    src_key="$TLS_SRC_KEY"
     copied_cert="$DEPLOY_DIR/data/tls/custom-cert.pem"
     copied_key="$DEPLOY_DIR/data/tls/custom-key.pem"
-    if [ -r "$src_cert" ] && [ -r "$src_key" ]; then
-      mkdir -p "$DEPLOY_DIR/data/tls"
-      cp -f "$src_cert" "$copied_cert"
-      cp -f "$src_key" "$copied_key"
-      chmod 600 "$copied_key"
-    elif [ -s "$copied_cert" ] && [ -s "$copied_key" ]; then
-      log "Источники недоступны — используются ранее скопированные сертификаты"
-      src_cert=""
-      src_key=""
-    else
-      die "не читаются сертификат/ключ: ${src_cert:-<не задан>} / ${src_key:-<не задан>}"
-    fi
+    log "Копирование сертификата в $DEPLOY_DIR/data/tls"
+    cp -f -- "$src_cert" "$copied_cert"
+    cp -f -- "$src_key" "$copied_key"
+    chmod 644 "$copied_cert"
+    chmod 600 "$copied_key"
     TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/custom-cert.pem"
     TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/custom-key.pem"
     ;;

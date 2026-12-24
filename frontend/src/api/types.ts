@@ -124,6 +124,7 @@ export interface ClientBody {
 }
 
 export interface ClientIP {
+  id: number;
   ip?: string;
   active?: boolean;
   country_code: string;
@@ -468,7 +469,7 @@ export interface RotationResult {
   last_rotated_at: string;
 }
 
-export type TLSMode = 'none' | 'selfsigned' | 'custom';
+export type TLSMode = 'selfsigned' | 'custom';
 
 export interface TLSCertInfo {
   subject: string;
@@ -486,7 +487,7 @@ export interface TLSSettingsResponse {
   mode: TLSMode;
   cert_path: string;
   key_path: string;
-  source: 'db' | 'env' | 'none';
+  source: 'db' | 'env' | 'default';
   cert?: TLSCertInfo;
 }
 

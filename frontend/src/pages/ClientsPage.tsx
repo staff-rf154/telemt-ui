@@ -189,7 +189,6 @@ export function ClientsPage() {
         title: 'Трафик сегодня',
         sortKey: 'traffic_today',
         align: 'right',
-        hideOnMobile: true,
         render: (client) => formatBytes(client.traffic_today),
       },
       {
@@ -197,14 +196,12 @@ export function ClientsPage() {
         title: 'Трафик всего',
         sortKey: 'traffic_total',
         align: 'right',
-        hideOnMobile: true,
         render: (client) => formatBytes(client.traffic_total),
       },
       {
         key: 'last_seen',
         title: 'Последняя активность',
         sortKey: 'last_seen',
-        hideOnMobile: true,
         render: (client) => formatDateTime(client.last_seen_at),
       },
       {
@@ -212,7 +209,6 @@ export function ClientsPage() {
         title: 'Всего IP',
         sortKey: 'unique_ips',
         align: 'right',
-        hideOnMobile: true,
         render: (client) => formatNumber(client.unique_ips),
       },
       {
@@ -220,7 +216,6 @@ export function ClientsPage() {
         title: 'Активные IP',
         sortKey: 'active_unique_ips',
         align: 'center',
-        hideOnMobile: true,
         render: (client) => {
           const ips = client.active_ips ?? [];
           if (ips.length === 0) return formatNumber(client.active_unique_ips);
@@ -241,7 +236,6 @@ export function ClientsPage() {
         title: 'TCP',
         sortKey: 'current_connections',
         align: 'right',
-        hideOnMobile: true,
         render: (client) => formatNumber(client.current_connections),
       },
       {
@@ -249,7 +243,6 @@ export function ClientsPage() {
         title: 'Квота',
         sortKey: 'quota',
         align: 'right',
-        hideOnMobile: true,
         render: (client) => formatBytes(client.quota.used_bytes),
       },
       {

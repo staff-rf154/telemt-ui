@@ -187,7 +187,7 @@ const clientSelect = `SELECT c.id, c.username, c.secret_enc, c.enabled, c.ad_tag
        (SELECT country_code FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_cc,
        (SELECT country_name FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_cn,
        (SELECT operator FROM ip_history WHERE client_id = c.id ORDER BY last_seen DESC LIMIT 1) AS last_op,
-       (SELECT COUNT(*) FROM ip_history WHERE client_id = c.id) AS unique_ips,
+       (SELECT COUNT(DISTINCT ip) FROM ip_history WHERE client_id = c.id) AS unique_ips,
        (SELECT COALESCE(SUM(td.bytes_in + td.bytes_out), 0) FROM traffic_daily td
          WHERE td.client_id = c.id AND td.day = strftime('%Y-%m-%d', 'now', 'localtime')) AS traffic_today,
        (SELECT COALESCE(SUM(tt.bytes_in + tt.bytes_out), 0) FROM traffic_totals tt

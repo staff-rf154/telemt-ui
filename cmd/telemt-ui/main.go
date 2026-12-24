@@ -93,10 +93,7 @@ func healthcheck() error {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	schemes := []string{"http", "https"}
-	if cfg.TLSCert != "" && cfg.TLSKey != "" {
-		schemes = []string{"https", "http"}
-	}
+	schemes := []string{"https"}
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
@@ -274,33 +271,42 @@ func serve(logger *log.Logger) error {
 	return nil
 }
 
-// applyTLSFromStore overrides the TLS listener config with the mode saved
-// from the UI. The install.sh env values remain a fallback when unset.
+// applyTLSFromStore applies the TLS mode saved from the UI. The panel always
+// listens over HTTPS: mode "none" and missing custom files fall back to a
+// self-signed certificate, and env values are kept when no DB mode is set.
 func applyTLSFromStore(ctx context.Context, st *store.Store, cfg *config.Config, logger *log.Logger) {
 	mode, err := st.GetSetting(ctx, "tls.mode")
 	if err != nil {
-		return
+		mode = ""
 	}
-	switch strings.TrimSpace(mode) {
-	case "none":
-		cfg.TLSCert, cfg.TLSKey = "", ""
-	case "selfsigned":
+	ensureSelfSigned := func() {
 		cert, key := tlscert.Paths(cfg.TLSDir, "selfsigned")
 		if err := tlscert.EnsureSelfSigned(cert, key, cfg.PublicHost); err != nil {
 			logger.Printf("tls: self-signed certificate: %v", err)
 			return
 		}
 		cfg.TLSCert, cfg.TLSKey = cert, key
+	}
+	switch strings.TrimSpace(mode) {
 	case "custom":
 		cert, key := tlscert.Paths(cfg.TLSDir, "custom")
 		if _, err := os.Stat(cert); err != nil {
-			logger.Printf("tls: custom certificate not found: %v", err)
+			logger.Printf("tls: custom certificate not found, using self-signed: %v", err)
+			ensureSelfSigned()
 			return
 		}
 		if _, err := os.Stat(key); err != nil {
-			logger.Printf("tls: custom key not found: %v", err)
+			logger.Printf("tls: custom key not found, using self-signed: %v", err)
+			ensureSelfSigned()
 			return
 		}
 		cfg.TLSCert, cfg.TLSKey = cert, key
+	case "selfsigned", "none":
+		ensureSelfSigned()
+	default:
+		if cfg.TLSCert != "" && cfg.TLSKey != "" {
+			return
+		}
+		ensureSelfSigned()
 	}
 }

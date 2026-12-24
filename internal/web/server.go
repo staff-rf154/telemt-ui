@@ -87,8 +87,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
-// Run starts the HTTP(S) server and blocks until ctx is canceled or it fails.
+// Run starts the HTTPS server and blocks until ctx is canceled or it fails.
 func (s *Server) Run(ctx context.Context) error {
+	if s.cfg.TLSCert == "" || s.cfg.TLSKey == "" {
+		return errors.New("web: TLS certificate and key are required")
+	}
 	srv := &http.Server{
 		Addr:              s.cfg.ListenAddr,
 		Handler:           s.Handler(),
@@ -96,15 +99,9 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		var err error
-		if s.cfg.TLSCert != "" && s.cfg.TLSKey != "" {
-			err = srv.ListenAndServeTLS(s.cfg.TLSCert, s.cfg.TLSKey)
-		} else {
-			err = srv.ListenAndServe()
-		}
-		errCh <- err
+		errCh <- srv.ListenAndServeTLS(s.cfg.TLSCert, s.cfg.TLSKey)
 	}()
-	s.log.Printf("web: listening on %s (tls=%v)", s.cfg.ListenAddr, s.cfg.TLSCert != "")
+	s.log.Printf("web: listening on %s (https)", s.cfg.ListenAddr)
 
 	select {
 	case err := <-errCh:

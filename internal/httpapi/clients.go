@@ -752,8 +752,10 @@ func (s *Server) handleClientIPs(w http.ResponseWriter, r *http.Request) {
 	hide := userFrom(r.Context()).Role == "viewer" && !s.viewerShowIP(r)
 	active := activeIPSet(s.activeStatsByUsername(r.Context()), c.Username)
 	out := make([]map[string]any, 0, len(ips))
+	markedActive := map[string]bool{}
 	for _, ip := range ips {
 		item := map[string]any{
+			"id":           ip.ID,
 			"country_code": ip.CountryCode, "country_name": ip.CountryName,
 			"asn": ip.ASN, "operator": ip.Operator,
 			"latitude": ip.Latitude, "longitude": ip.Longitude,
@@ -761,6 +763,11 @@ func (s *Server) handleClientIPs(w http.ResponseWriter, r *http.Request) {
 		}
 		if !hide {
 			_, isActive := active[ip.IP]
+			if isActive && !markedActive[ip.IP] {
+				markedActive[ip.IP] = true
+			} else {
+				isActive = false
+			}
 			item["ip"] = ip.IP
 			item["active"] = isActive
 		}

@@ -322,7 +322,7 @@ export function MapPage() {
         description="Без выбранного клиента показано последнее подключение каждого клиента. Для выбранного клиента точки соединены линией в порядке первого появления."
       />
 
-      <Card view="filled" padding="l" className="panel">
+      <Card view="filled" padding="l" className="panel map-card">
         <div className="map-toolbar">
           <label className="map-filter">
             <span className="map-filter__label">Клиент</span>

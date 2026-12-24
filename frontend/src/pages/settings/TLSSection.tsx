@@ -10,7 +10,6 @@ import { formatDateTime } from '../../lib/format';
 import { notifySuccess } from '../../lib/toaster';
 
 const modeOptions: Array<{ value: TLSMode; content: string }> = [
-  { value: 'none', content: 'Без TLS (HTTP)' },
   { value: 'selfsigned', content: 'Самоподписанный' },
   { value: 'custom', content: 'Свой сертификат' },
 ];
@@ -20,7 +19,7 @@ export function TLSSection() {
   const queryClient = useQueryClient();
   const certInputRef = useRef<HTMLInputElement>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<TLSMode>('none');
+  const [mode, setMode] = useState<TLSMode>('selfsigned');
   const [certFile, setCertFile] = useState<File | null>(null);
   const [keyFile, setKeyFile] = useState<File | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -110,8 +109,8 @@ export function TLSSection() {
         )}
       </div>
       <p className="hint">
-        TLS-сертификат для самого веб-интерфейса. После сохранения панель перезапустится автоматически через несколько секунд.
-        Если меняется схема (HTTP ↔ HTTPS), откройте панель по нужному адресу вручную.
+        TLS-сертификат для самого веб-интерфейса. Панель всегда работает только по HTTPS.
+        После сохранения панель перезапустится автоматически через несколько секунд.
       </p>
 
       {tlsQuery.isLoading && <LoadingBlock text="Загрузка настроек TLS…" />}
@@ -123,7 +122,7 @@ export function TLSSection() {
             <Field label="Режим TLS" error={fields.mode} hint="Свой файл или самоподписанный в путь по умолчанию">
               <Select
                 value={[mode]}
-                onUpdate={(next) => setMode((next[0] as TLSMode) ?? 'none')}
+                onUpdate={(next) => setMode((next[0] as TLSMode) ?? 'selfsigned')}
                 options={modeOptions}
                 disabled={!isAdmin}
                 width="max"
@@ -142,7 +141,7 @@ export function TLSSection() {
           <dl className="details details_bordered">
             <div>
               <dt>Источник</dt>
-              <dd>{data.source === 'db' ? 'Панель управления' : data.source === 'env' ? 'install.sh / .env' : 'не задан'}</dd>
+              <dd>{data.source === 'db' ? 'Панель управления' : data.source === 'env' ? 'install.sh / .env' : 'по умолчанию (selfsigned)'}</dd>
             </div>
             <div>
               <dt>Сертификат</dt>

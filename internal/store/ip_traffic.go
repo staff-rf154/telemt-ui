@@ -34,7 +34,7 @@ type IPRecord struct {
 	LastSeen    time.Time
 }
 
-// UpsertIPHistory records/updates an IP for a client.
+// UpsertIPHistory records/updates the latest IP row for a client.
 func (s *Store) UpsertIPHistory(ctx context.Context, rec IPRecord) error {
 	if rec.IP == "" {
 		return errors.New("store: empty ip")
@@ -47,21 +47,71 @@ func (s *Store) UpsertIPHistory(ctx context.Context, rec IPRecord) error {
 		rec.LastSeen = now
 	}
 	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx,
+		var id int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT id FROM ip_history WHERE client_id = ? AND ip = ? ORDER BY last_seen DESC, id DESC LIMIT 1`,
+			rec.ClientID, rec.IP).Scan(&id)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			_, err = tx.ExecContext(ctx,
+				`INSERT INTO ip_history (client_id, ip, country_code, country_name, city, asn, operator, latitude, longitude, first_seen, last_seen)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				rec.ClientID, rec.IP, nullString(rec.CountryCode), nullString(rec.CountryName), nullString(rec.City), nullASN(rec.ASN),
+				nullString(rec.Operator), nullFloat64(rec.Latitude), nullFloat64(rec.Longitude),
+				rec.FirstSeen.Unix(), rec.LastSeen.Unix())
+			return err
+		case err != nil:
+			return err
+		default:
+			_, err = tx.ExecContext(ctx,
+				`UPDATE ip_history SET
+				   country_code = ?, country_name = ?, city = ?, asn = ?, operator = ?,
+				   latitude = ?, longitude = ?, last_seen = ?
+				 WHERE id = ?`,
+				nullString(rec.CountryCode), nullString(rec.CountryName), nullString(rec.City), nullASN(rec.ASN),
+				nullString(rec.Operator), nullFloat64(rec.Latitude), nullFloat64(rec.Longitude),
+				rec.LastSeen.Unix(), id)
+			return err
+		}
+	})
+}
+
+// InsertIPHistory inserts a new connection row for a client and returns its id.
+func (s *Store) InsertIPHistory(ctx context.Context, rec IPRecord) (int64, error) {
+	if rec.IP == "" {
+		return 0, errors.New("store: empty ip")
+	}
+	now := time.Now().UTC()
+	if rec.FirstSeen.IsZero() {
+		rec.FirstSeen = now
+	}
+	if rec.LastSeen.IsZero() {
+		rec.LastSeen = now
+	}
+	var id int64
+	err := s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
 			`INSERT INTO ip_history (client_id, ip, country_code, country_name, city, asn, operator, latitude, longitude, first_seen, last_seen)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(client_id, ip) DO UPDATE SET
-			   country_code = excluded.country_code,
-			   country_name = excluded.country_name,
-			   city = excluded.city,
-			   asn = excluded.asn,
-			   operator = excluded.operator,
-			   latitude = excluded.latitude,
-			   longitude = excluded.longitude,
-			   last_seen = excluded.last_seen`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rec.ClientID, rec.IP, nullString(rec.CountryCode), nullString(rec.CountryName), nullString(rec.City), nullASN(rec.ASN),
 			nullString(rec.Operator), nullFloat64(rec.Latitude), nullFloat64(rec.Longitude),
 			rec.FirstSeen.Unix(), rec.LastSeen.Unix())
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	return id, err
+}
+
+// TouchIPHistory updates last_seen of an active connection row.
+func (s *Store) TouchIPHistory(ctx context.Context, id int64, lastSeen time.Time) error {
+	if lastSeen.IsZero() {
+		lastSeen = time.Now().UTC()
+	}
+	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE ip_history SET last_seen = ? WHERE id = ?`, lastSeen.Unix(), id)
 		return err
 	})
 }
@@ -77,7 +127,7 @@ func (s *Store) ListIPHistory(ctx context.Context, clientID string, limit, offse
 	rows, err := s.reader.QueryContext(ctx,
 		`SELECT id, COALESCE(client_id, ''), ip, COALESCE(country_code, ''), COALESCE(country_name, ''), COALESCE(city, ''),
 		        COALESCE(asn, 0), COALESCE(operator, ''), latitude, longitude, first_seen, last_seen
-		 FROM ip_history WHERE client_id = ? ORDER BY last_seen DESC LIMIT ? OFFSET ?`,
+		 FROM ip_history WHERE client_id = ? ORDER BY last_seen DESC, id DESC LIMIT ? OFFSET ?`,
 		clientID, limit, offset)
 	if err != nil {
 		return nil, err

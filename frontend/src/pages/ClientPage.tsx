@@ -25,11 +25,11 @@ import { formToLimits, limitsToForm, parseTrusted, validateLimitsForm, type Limi
 import { formatBytes, formatDate, formatDateTime, formatNumber, fromRFC3339, toRFC3339 } from '../lib/format';
 import { notifyError, notifySuccess } from '../lib/toaster';
 
-type Tab = 'overview' | 'devices' | 'limits' | 'audit';
+type Tab = 'overview' | 'connections' | 'limits' | 'audit';
 
 const tabs: Array<{ id: Tab; title: string }> = [
   { id: 'overview', title: 'Обзор' },
-  { id: 'devices', title: 'Устройства' },
+  { id: 'connections', title: 'Соединения' },
   { id: 'limits', title: 'Лимиты' },
   { id: 'audit', title: 'Аудит' },
 ];
@@ -182,7 +182,7 @@ export function ClientPage() {
 
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === 'overview' && <OverviewTab client={client} link={isAdmin ? linkQuery.data?.link : undefined} />}
-        {tab === 'devices' && <DevicesTab clientId={client.id} />}
+        {tab === 'connections' && <ConnectionsTab clientId={client.id} />}
         {tab === 'limits' && <LimitsTab client={client} onSaved={() => void invalidate()} />}
         {tab === 'audit' && <AuditTab clientId={client.id} />}
       </div>
@@ -352,7 +352,7 @@ function OverviewTab({ client, link }: { client: Client; link?: string }) {
   );
 }
 
-function DevicesTab({ clientId }: { clientId: string }) {
+function ConnectionsTab({ clientId }: { clientId: string }) {
   const [page, setPage] = useState(1);
   const ipsQuery = useQuery({
     queryKey: ['client-ips', clientId, page],
@@ -379,8 +379,8 @@ function DevicesTab({ clientId }: { clientId: string }) {
       render: (row) => <GeoIpBadge countryCode={row.country_code} countryName={row.country_name} operator={row.operator} />,
     },
     { key: 'asn', title: 'ASN', hideOnMobile: true, render: (row) => (row.asn ? `AS${row.asn}` : '—') },
-    { key: 'first', title: 'Первое появление', hideOnMobile: true, render: (row) => formatDateTime(row.first_seen) },
-    { key: 'last', title: 'Последнее', render: (row) => formatDateTime(row.last_seen) },
+    { key: 'first', title: 'Активность с', render: (row) => formatDateTime(row.first_seen) },
+    { key: 'last', title: 'Активность по', render: (row) => formatDateTime(row.last_seen) },
   ];
 
   const ips = useMemo(
@@ -388,16 +388,16 @@ function DevicesTab({ clientId }: { clientId: string }) {
     [ipsQuery.data?.ips],
   );
 
-  if (ipsQuery.isLoading) return <LoadingBlock text="Загрузка устройств…" />;
+  if (ipsQuery.isLoading) return <LoadingBlock text="Загрузка соединений…" />;
   if (ipsQuery.isError) return <ErrorBlock error={ipsQuery.error} onRetry={() => void ipsQuery.refetch()} />;
   return (
     <div className="stack">
       <DataTable
         columns={columns}
         rows={ips}
-        rowKey={(row) => `${row.ip}-${row.first_seen}`}
-        caption="История IP клиента"
-        empty={<EmptyBlock title="Устройств пока нет" description="IP-адреса появятся после подключений клиента." />}
+        rowKey={(row) => String(row.id)}
+        caption="Соединения клиента"
+        empty={<EmptyBlock title="Соединений пока нет" description="Соединения появятся после подключений клиента." />}
       />
       <div className="pagination">
         <Button view="outlined" size="s" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>

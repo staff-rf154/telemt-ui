@@ -40,6 +40,9 @@ type Collector struct {
 	lastErrAt time.Time
 	lastErr   string
 
+	sessionsMu sync.Mutex
+	activeRows map[string]int64
+
 	started atomic.Bool
 	busy    atomic.Bool
 }
@@ -50,13 +53,38 @@ func New(st *store.Store, client *telemtclient.Client, resolver *geo.Resolver, m
 		every = time.Minute
 	}
 	return &Collector{
-		store:   st,
-		client:  client,
-		geo:     resolver,
-		metrics: m,
-		log:     logger,
-		every:   every,
+		store:      st,
+		client:     client,
+		geo:        resolver,
+		metrics:    m,
+		log:        logger,
+		every:      every,
+		activeRows: map[string]int64{},
 	}
+}
+
+func (c *Collector) recordIPConnection(ctx context.Context, clientID, ip string, info geo.Info, now time.Time) error {
+	key := clientID + "\x00" + ip
+	c.sessionsMu.Lock()
+	rowID, active := c.activeRows[key]
+	c.sessionsMu.Unlock()
+	if active {
+		return c.store.TouchIPHistory(ctx, rowID, now)
+	}
+	id, err := c.store.InsertIPHistory(ctx, store.IPRecord{
+		ClientID: clientID, IP: ip,
+		CountryCode: info.CountryCode, CountryName: info.CountryName, City: info.City,
+		ASN: info.ASN, Operator: info.Operator,
+		Latitude: info.Latitude, Longitude: info.Longitude,
+		FirstSeen: now, LastSeen: now,
+	})
+	if err != nil {
+		return err
+	}
+	c.sessionsMu.Lock()
+	c.activeRows[key] = id
+	c.sessionsMu.Unlock()
+	return nil
 }
 
 // Start runs the collector and cleanup loops until ctx is cancelled.
@@ -183,6 +211,7 @@ func (c *Collector) collect(ctx context.Context) error {
 		}
 	}
 	var partial []string
+	seenConnections := map[string]struct{}{}
 	for _, u := range users {
 		client, err := c.ensureClient(ctx, u)
 		if err != nil {
@@ -226,19 +255,14 @@ func (c *Collector) collect(ctx context.Context) error {
 			ips = u.ActiveUniqueIPList
 		}
 		for _, ip := range ips {
+			seenConnections[client.ID+"\x00"+ip] = struct{}{}
 			info := c.geo.Lookup(ip)
 			_ = c.store.UpsertIPGeo(ctx, ip, store.GeoInfo{
 				CountryCode: info.CountryCode, CountryName: info.CountryName, City: info.City,
 				ASN: info.ASN, Operator: info.Operator,
 				Latitude: info.Latitude, Longitude: info.Longitude,
 			})
-			if err := c.store.UpsertIPHistory(ctx, store.IPRecord{
-				ClientID: client.ID, IP: ip,
-				CountryCode: info.CountryCode, CountryName: info.CountryName, City: info.City,
-				ASN: info.ASN, Operator: info.Operator,
-				Latitude: info.Latitude, Longitude: info.Longitude,
-				LastSeen: now,
-			}); err != nil {
+			if err := c.recordIPConnection(ctx, client.ID, ip, info, now); err != nil {
 				partial = append(partial, fmt.Sprintf("%s: IP %s: %v", u.Username, ip, err))
 			}
 		}
@@ -249,6 +273,16 @@ func (c *Collector) collect(ctx context.Context) error {
 				}
 			}
 		}
+	}
+
+	if activeErr == nil {
+		c.sessionsMu.Lock()
+		for key := range c.activeRows {
+			if _, ok := seenConnections[key]; !ok {
+				delete(c.activeRows, key)
+			}
+		}
+		c.sessionsMu.Unlock()
 	}
 
 	payload, _ := json.Marshal(map[string]any{

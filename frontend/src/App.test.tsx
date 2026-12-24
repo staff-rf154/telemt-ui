@@ -1,12 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-
-vi.mock('@gravity-ui/navigation', () => ({
-  AsideHeader: ({ renderContent }: { renderContent: () => unknown }) => renderContent(),
-}));
 
 function jsonResponse(payload: unknown, status = 200) {
   return {
@@ -91,7 +87,7 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByText('Клиентов пока нет')).toBeInTheDocument());
   });
 
-  it('на узком экране показывает мобильную шапку вместо сайдбара', async () => {
+  it('на узком экране показывает нижнюю навигацию вместо сайдбара', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
       (query: string) =>
         ({
@@ -132,7 +128,16 @@ describe('App', () => {
 
     renderApp('/');
 
-    expect(await screen.findByRole('button', { name: 'Открыть меню' })).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Основная навигация' })).not.toBeInTheDocument();
+    const nav = await screen.findByRole('navigation', { name: 'Основная навигация' });
+    expect(nav).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Клиенты' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Карта' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Конфиг' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Спонсоры' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Дополнительная навигация' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ещё' }));
+    expect(await screen.findByRole('button', { name: 'Настройки' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Профиль' })).toBeInTheDocument();
   });
 });

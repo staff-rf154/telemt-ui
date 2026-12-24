@@ -110,7 +110,7 @@ IP берётся из `RemoteAddr`. Если запрос пришёл с до�
 | GET | `/api/map/points` | вход | `?client_id=&days=30` → `{points, clients, total, truncated, days, client_id?}` |
 | GET | `/api/map/address` | вход | `?lat=&lon=` → `{address, street?, house?, city?, country?}` — обратное геокодирование (Nominatim, кеш) |
 
-`mode` для TLS: `none`, `selfsigned`, `custom`. Режим из БД важнее env
+`mode` для TLS: `selfsigned`, `custom` (панель всегда работает только по HTTPS, `none` отклоняется с 400). Режим из БД важнее env
 (`TELEMT_UI_TLS_CERT/KEY`); `cert` — subject/issuer/SAN/сроки/fingerprint.
 Смена режима и загрузка вызывают перезапуск панели.
 
@@ -223,7 +223,9 @@ telemt. При отсутствии или недоступности API воз
 ```
 
 `first_seen_at` и `last_seen_at` — первое и последнее появление IP в
-`ip_history` (период активности клиента).
+`ip_history` (период активности клиента). `unique_ips` — число уникальных IP
+(`COUNT(DISTINCT ip)`), при этом каждое новое соединение с тем же IP хранится
+отдельной строкой `ip_history`.
 
 `traffic_today` — сумма `bytes_in + bytes_out` клиента за текущие сутки с 00:00
 по локальному времени сервера (из `traffic_daily`).
@@ -242,8 +244,11 @@ telemt. При отсутствии или недоступности API воз
 (`ListUsers`); если Control API недоступен, возвращается `null`. `active_ips` —
 список активных IP, не отдаётся viewer при выключенном показе IP.
 
-`GET /api/clients/{id}/ips` дополнительно отдаёт для каждой записи поле
-`active` (`true`, если IP входит в `ActiveUniqueIPList` telemt). Для viewer
+`GET /api/clients/{id}/ips` возвращает каждое соединение отдельной записью
+(включая повторные соединения с тем же IP) с полями `id`, `first_seen`,
+`last_seen` и геоданными. Поле `active` (`true`, если IP входит в
+`ActiveUniqueIPList` telemt) выставляется только у последней по времени
+записи для этого IP; у более ранних строк того же IP — `false`. Для viewer
 при выключенном показе IP поля `ip` и `active` не возвращаются.
 
 ### Импорт клиентов

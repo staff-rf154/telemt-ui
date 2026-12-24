@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AsideHeader } from '@gravity-ui/navigation';
 import { Button, Drawer, Label } from '@gravity-ui/uikit';
 import {
   ArrowRightFromSquare,
-  Bars,
+  Ellipsis,
   Gear,
   ListCheck,
   Megaphone,
@@ -26,19 +25,21 @@ import type { TelemtStatusResponse } from '../api/types';
 type MenuEntry = {
   id: string;
   title: string;
+  shortTitle?: string;
   path: string;
   icon: typeof Persons;
   adminOnly?: boolean;
+  inMore?: boolean;
 };
 
 const menu: MenuEntry[] = [
   { id: 'clients', title: 'Клиенты', path: '/', icon: Persons },
   { id: 'map', title: 'Карта', path: '/map', icon: MapPin },
-  { id: 'config', title: 'Конфигурация telemt', path: '/config', icon: Sliders },
+  { id: 'config', title: 'Конфигурация telemt', shortTitle: 'Конфиг', path: '/config', icon: Sliders },
   { id: 'sponsors', title: 'Спонсоры', path: '/sponsors', icon: Megaphone },
-  { id: 'audit', title: 'Аудит', path: '/audit', icon: ListCheck, adminOnly: true },
-  { id: 'settings', title: 'Настройки', path: '/settings', icon: Gear },
-  { id: 'profile', title: 'Профиль', path: '/profile', icon: Person },
+  { id: 'audit', title: 'Аудит', path: '/audit', icon: ListCheck, adminOnly: true, inMore: true },
+  { id: 'settings', title: 'Настройки', path: '/settings', icon: Gear, inMore: true },
+  { id: 'profile', title: 'Профиль', path: '/profile', icon: Person, inMore: true },
 ];
 
 export function AppLayout() {
@@ -47,12 +48,7 @@ export function AppLayout() {
   const { me, isAdmin, logout } = useAuth();
   const { resolved, setMode } = useThemeMode();
   const isMobile = useMediaQuery('(max-width: 960px)');
-  const [compact, setCompact] = useState(() => localStorage.getItem('telemt-ui.compact') === '1');
   const [menuOpen, setMenuOpen] = useState(false);
-
-  useEffect(() => {
-    localStorage.setItem('telemt-ui.compact', compact ? '1' : '0');
-  }, [compact]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -78,13 +74,9 @@ export function AppLayout() {
   const statusState = statusQuery.data ? (connected ? 'ok' : 'warn') : 'pending';
 
   const visibleMenu = menu.filter((entry) => !entry.adminOnly || isAdmin);
-  const items = visibleMenu.map((entry) => ({
-    id: entry.id,
-    title: entry.title,
-    icon: entry.icon,
-    current: isCurrent(entry.path),
-    onItemClick: () => navigate(entry.path),
-  }));
+  const tabMenu = visibleMenu.filter((entry) => !entry.inMore);
+  const moreMenu = visibleMenu.filter((entry) => entry.inMore);
+  const moreActive = moreMenu.some((entry) => isCurrent(entry.path));
 
   const page = (
     <main className="layout__content" id="main-content">
@@ -95,23 +87,16 @@ export function AppLayout() {
   if (isMobile) {
     return (
       <>
-        <div className="layout">
+        <div className="layout layout_mobile">
           <header className="mobile-header">
-            <Button view="flat" size="l" onClick={() => setMenuOpen(true)} aria-label="Открыть меню" title="Меню">
-              <Button.Icon>
-                <Bars />
-              </Button.Icon>
-            </Button>
             <button type="button" className="mobile-header__logo" onClick={() => navigate('/')}>
               telemt-ui
             </button>
+            <div className="mobile-header__status">
+              <span className={`conn-dot conn-dot_${statusState}`} aria-hidden="true" />
+              <span className="mobile-header__status-text">{statusText}</span>
+            </div>
             <div className="mobile-header__actions">
-              <span
-                className={`conn-dot conn-dot_${statusState}`}
-                role="status"
-                aria-label={statusText}
-                title={statusText}
-              />
               <Button
                 view="flat"
                 size="s"
@@ -121,28 +106,51 @@ export function AppLayout() {
               >
                 {isDark ? <Sun /> : <Moon />}
               </Button>
-              <Button view="flat" size="s" onClick={() => void logout()} aria-label="Выйти" title="Выйти">
-                <Button.Icon>
-                  <ArrowRightFromSquare />
-                </Button.Icon>
-              </Button>
             </div>
           </header>
           {page}
+
+          <nav className="mobile-tabbar" aria-label="Основная навигация">
+            {tabMenu.map((entry) => {
+              const Icon = entry.icon;
+              const active = isCurrent(entry.path);
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`mobile-tabbar__item${active ? ' mobile-tabbar__item_active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => navigate(entry.path)}
+                >
+                  <Icon />
+                  <span>{entry.shortTitle ?? entry.title}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`mobile-tabbar__item${moreActive ? ' mobile-tabbar__item_active' : ''}`}
+              aria-label="Ещё"
+              onClick={() => setMenuOpen(true)}
+            >
+              <Ellipsis />
+              <span>Ещё</span>
+            </button>
+          </nav>
         </div>
 
         <Drawer
           open={menuOpen}
           onOpenChange={setMenuOpen}
-          placement="left"
-          size={280}
+          placement="bottom"
+          size={360}
           contentOverflow="auto"
           className="mobile-drawer"
           contentClassName="mobile-drawer__content"
         >
           <div className="mobile-menu">
             <div className="mobile-menu__head">
-              <span className="mobile-menu__brand">telemt-ui</span>
+              <span className="mobile-menu__brand">Ещё</span>
               <Button view="flat" size="s" onClick={() => setMenuOpen(false)} aria-label="Закрыть меню">
                 <Button.Icon>
                   <Xmark />
@@ -155,8 +163,8 @@ export function AppLayout() {
               <span>{statusText}</span>
             </div>
 
-            <nav className="mobile-menu__nav" aria-label="Основная навигация">
-              {visibleMenu.map((entry) => {
+            <nav className="mobile-menu__nav" aria-label="Дополнительная навигация">
+              {moreMenu.map((entry) => {
                 const Icon = entry.icon;
                 const active = isCurrent(entry.path);
                 return (
@@ -200,52 +208,68 @@ export function AppLayout() {
   }
 
   return (
-    <AsideHeader
-      compact={compact}
-      onChangeCompact={setCompact}
-      logo={{ text: 'telemt-ui', onClick: () => navigate('/') }}
-      menuItems={items}
-      renderContent={() => (
-        <div className="layout">
-          <header className="topbar">
-            <div className="topbar__status">
-              {statusQuery.data ? (
-                <Label theme={connected ? 'success' : 'warning'} size="s">
-                  {connected ? `telemt ${statusQuery.data.telemt.version ?? ''}`.trim() : 'telemt недоступен'}
-                </Label>
-              ) : (
-                <Label theme="unknown" size="s">
-                  telemt: проверка…
-                </Label>
-              )}
-            </div>
-            <div className="topbar__actions">
-              <Button
-                view="flat"
-                size="s"
-                onClick={toggleTheme}
-                aria-label="Переключить тему"
-                title="Переключить тему"
+    <div className="layout">
+      <header className="topbar">
+        <button type="button" className="topbar__logo" onClick={() => navigate('/')}>
+          telemt-ui
+        </button>
+        <nav className="topnav" aria-label="Основная навигация">
+          {visibleMenu.map((entry) => {
+            const Icon = entry.icon;
+            const active = isCurrent(entry.path);
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                className={`topnav__item${active ? ' topnav__item_active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                title={entry.title}
+                onClick={() => navigate(entry.path)}
               >
-                {isDark ? <Sun /> : <Moon />}
-              </Button>
-              <span className="topbar__user">
-                {me?.user.username}
-                <Label theme={me?.user.role === 'admin' ? 'info' : 'normal'} size="s">
-                  {me?.user.role === 'admin' ? 'админ' : 'наблюдатель'}
-                </Label>
-              </span>
-              <Button view="outlined" size="s" onClick={() => void logout()} aria-label="Выйти">
-                <Button.Icon>
-                  <ArrowRightFromSquare />
-                </Button.Icon>
-                Выйти
-              </Button>
-            </div>
-          </header>
-          {page}
+                <Icon />
+                <span>{entry.shortTitle ?? entry.title}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="topbar__right">
+          <div className="topbar__status">
+            {statusQuery.data ? (
+              <Label theme={connected ? 'success' : 'warning'} size="s">
+                {connected ? `telemt ${statusQuery.data.telemt.version ?? ''}`.trim() : 'telemt недоступен'}
+              </Label>
+            ) : (
+              <Label theme="unknown" size="s">
+                telemt: проверка…
+              </Label>
+            )}
+          </div>
+          <div className="topbar__actions">
+            <Button
+              view="flat"
+              size="s"
+              onClick={toggleTheme}
+              aria-label="Переключить тему"
+              title="Переключить тему"
+            >
+              {isDark ? <Sun /> : <Moon />}
+            </Button>
+            <span className="topbar__user">
+              {me?.user.username}
+              <Label theme={me?.user.role === 'admin' ? 'info' : 'normal'} size="s">
+                {me?.user.role === 'admin' ? 'админ' : 'наблюдатель'}
+              </Label>
+            </span>
+            <Button view="outlined" size="s" onClick={() => void logout()} aria-label="Выйти">
+              <Button.Icon>
+                <ArrowRightFromSquare />
+              </Button.Icon>
+              Выйти
+            </Button>
+          </div>
         </div>
-      )}
-    />
+      </header>
+      {page}
+    </div>
   );
 }
