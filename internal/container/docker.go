@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -152,13 +151,4 @@ func (c *Client) WaitRunning(ctx context.Context, timeout time.Duration) (State,
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-}
-
-// NormalizeSocket expands common Docker socket defaults.
-func NormalizeSocket(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "/var/run/docker.sock"
-	}
-	return s
 }

@@ -18,15 +18,3 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }
   return <>{children}</>;
 }
-
-export function RequireAdmin({ children }: { children: ReactNode }) {
-  const { isAdmin } = useAuth();
-  if (!isAdmin) {
-    return (
-      <div className="state-block" role="alert">
-        Нужны права администратора.
-      </div>
-    );
-  }
-  return <>{children}</>;
-}

@@ -8,16 +8,6 @@ export type LimitsForm = {
   rate_limit_down_bps: string;
 };
 
-export function emptyLimits(): ClientLimits {
-  return {
-    max_tcp_conns: null,
-    max_unique_ips: null,
-    data_quota_bytes: null,
-    rate_limit_up_bps: null,
-    rate_limit_down_bps: null,
-  };
-}
-
 export function limitsToForm(limits?: ClientLimits): LimitsForm {
   return {
     max_tcp_conns: limits?.max_tcp_conns?.toString() ?? '',

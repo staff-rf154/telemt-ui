@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Button, Dialog } from '@gravity-ui/uikit';
+import { Dialog } from '@gravity-ui/uikit';
 
 type Props = {
   open: boolean;
@@ -42,13 +42,5 @@ export function ConfirmDialog({
         preset={danger ? 'danger' : 'default'}
       />
     </Dialog>
-  );
-}
-
-export function ActionButton({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
-  return (
-    <Button view="flat" size="s" onClick={onClick} disabled={disabled}>
-      {children}
-    </Button>
   );
 }

@@ -136,23 +136,6 @@ func (s *Store) UpdateClient(ctx context.Context, c Client) (Client, error) {
 	return c, nil
 }
 
-// SaveClient upserts by username.
-func (s *Store) SaveClient(ctx context.Context, c Client) (Client, error) {
-	existing, err := s.GetClientByUsername(ctx, c.Username)
-	if err == nil {
-		c.ID = existing.ID
-		c.CreatedAt = existing.CreatedAt
-		if c.SecretEnc == nil {
-			c.SecretEnc = existing.SecretEnc
-		}
-		return s.UpdateClient(ctx, c)
-	}
-	if !errors.Is(err, ErrNotFound) {
-		return Client{}, err
-	}
-	return s.CreateClient(ctx, c)
-}
-
 // GetClient loads a client by ID.
 func (s *Store) GetClient(ctx context.Context, id string) (Client, error) {
 	return s.getClient(ctx, `c.id = ?`, id)
@@ -353,24 +336,6 @@ func (s *Store) ListClients(ctx context.Context, f ClientFilter) ([]Client, int,
 		return nil, 0, err
 	}
 	return out, total, nil
-}
-
-// ListClientUsernames returns all client usernames.
-func (s *Store) ListClientUsernames(ctx context.Context) ([]string, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT username FROM clients ORDER BY username`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
 }
 
 // DeleteClient removes a client.

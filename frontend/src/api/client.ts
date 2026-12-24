@@ -6,10 +6,6 @@ export function setCsrfToken(token: string | undefined) {
   csrfToken = token ?? '';
 }
 
-export function getCsrfToken() {
-  return csrfToken;
-}
-
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -126,14 +122,4 @@ export async function downloadFile(path: string) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
-}
-
-export function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message;
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return 'Неизвестная ошибка';
 }

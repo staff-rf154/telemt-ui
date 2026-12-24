@@ -8,22 +8,6 @@ export function EnabledBadge({ enabled }: { enabled: boolean }) {
   );
 }
 
-export function SeverityBadge({ severity }: { severity: string }) {
-  const normalized = severity.toLowerCase();
-  const theme = normalized === 'high' || normalized === 'critical' ? 'danger' : normalized === 'medium' ? 'warning' : 'info';
-  const labels: Record<string, string> = {
-    low: 'Низкий',
-    medium: 'Средний',
-    high: 'Высокий',
-    critical: 'Критический',
-  };
-  return (
-    <Label theme={theme} size="s">
-      {labels[normalized] ?? severity}
-    </Label>
-  );
-}
-
 export function SourceBadge({ source }: { source: string }) {
   const labels: Record<string, string> = {
     ui: 'UI',

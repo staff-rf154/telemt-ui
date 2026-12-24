@@ -18,11 +18,6 @@ type ConfigValue struct {
 	UpdatedBy string
 }
 
-// UpsertConfigValues writes a batch of flat config values.
-func (s *Store) UpsertConfigValues(ctx context.Context, scope string, values []ConfigValue) error {
-	return s.writeConfigValues(ctx, scope, values, false)
-}
-
 // ReplaceConfigValues writes a batch replacing all values for the scope.
 func (s *Store) ReplaceConfigValues(ctx context.Context, scope string, values []ConfigValue) error {
 	return s.writeConfigValues(ctx, scope, values, true)
@@ -57,58 +52,6 @@ func (s *Store) writeConfigValues(ctx context.Context, scope string, values []Co
 			}
 		}
 		return nil
-	})
-}
-
-// ListConfigValues returns all values for a scope.
-func (s *Store) ListConfigValues(ctx context.Context, scope string) ([]ConfigValue, error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT scope, key, value_json, type, source, updated_at, COALESCE(updated_by, '')
-		 FROM telemt_config WHERE scope = ? ORDER BY key`, scope)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ConfigValue
-	for rows.Next() {
-		var (
-			v   ConfigValue
-			upd int64
-		)
-		if err := rows.Scan(&v.Scope, &v.Key, &v.ValueJSON, &v.Type, &v.Source, &upd, &v.UpdatedBy); err != nil {
-			return nil, err
-		}
-		v.UpdatedAt = time.Unix(upd, 0).UTC()
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
-// GetConfigValue returns one value.
-func (s *Store) GetConfigValue(ctx context.Context, scope, key string) (ConfigValue, error) {
-	var (
-		v   ConfigValue
-		upd int64
-	)
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT scope, key, value_json, type, source, updated_at, COALESCE(updated_by, '')
-		 FROM telemt_config WHERE scope = ? AND key = ?`, scope, key).
-		Scan(&v.Scope, &v.Key, &v.ValueJSON, &v.Type, &v.Source, &upd, &v.UpdatedBy)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ConfigValue{}, ErrNotFound
-	}
-	if err != nil {
-		return ConfigValue{}, err
-	}
-	v.UpdatedAt = time.Unix(upd, 0).UTC()
-	return v, nil
-}
-
-// DeleteConfigValue removes one value.
-func (s *Store) DeleteConfigValue(ctx context.Context, scope, key string) error {
-	return s.enqueue(ctx, prioHigh, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM telemt_config WHERE scope = ? AND key = ?`, scope, key)
-		return err
 	})
 }
 
@@ -305,11 +248,4 @@ func (s *Store) ListSchema(ctx context.Context) ([]SchemaParam, error) {
 		out = append(out, p)
 	}
 	return out, rows.Err()
-}
-
-// CountSchema returns the number of schema rows.
-func (s *Store) CountSchema(ctx context.Context) (int, error) {
-	var n int
-	err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM config_schema`).Scan(&n)
-	return n, err
 }

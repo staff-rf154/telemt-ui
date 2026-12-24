@@ -344,16 +344,6 @@ func (r *Resolver) Available() bool {
 	return r.city != nil || r.cityV4 != nil || r.cityV6 != nil || r.asn != nil
 }
 
-// BuildTime returns the load timestamp.
-func (r *Resolver) BuildTime() time.Time {
-	if r == nil {
-		return time.Time{}
-	}
-	r.dbMu.RLock()
-	defer r.dbMu.RUnlock()
-	return r.buildTime
-}
-
 // Status returns details about the currently configured databases.
 func (r *Resolver) Status() Status {
 	if r == nil {

@@ -307,26 +307,6 @@ export interface ConfigApplyResult {
   history_id?: number;
 }
 
-export interface WebhookEndpoint {
-  id: string;
-  url: string;
-  enabled: boolean;
-  events: string[];
-  secret_set: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface WebhookLog {
-  ID: number;
-  TS: string;
-  URL: string;
-  Status: string;
-  HTTPStatus: number;
-  Error: string;
-  DurationMS: number;
-}
-
 export interface BackupSchedule {
   Enabled: boolean;
   IntervalSecs: number;
@@ -360,23 +340,6 @@ export interface BackupsResponse {
   status: BackupStatus;
   quota_reset: QuotaResetSchedule;
   files: BackupFile[];
-}
-
-export interface TelemtUser {
-  username: string;
-  enabled: boolean;
-  in_runtime: boolean;
-  max_tcp_conns: number | null;
-  max_unique_ips: number | null;
-  expiration_rfc3339: string;
-  data_quota_bytes: number | null;
-  rate_limit_up_bps: number | null;
-  rate_limit_down_bps: number | null;
-  current_connections: number;
-  active_unique_ips: number;
-  total_octets: number;
-  active_ips?: string[];
-  recent_ips?: string[];
 }
 
 export interface TOTPSetupResponse {

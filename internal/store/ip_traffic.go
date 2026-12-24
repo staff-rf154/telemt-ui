@@ -346,58 +346,12 @@ func (s *Store) ListTrafficDailyForClient(ctx context.Context, clientID string, 
 	return out, rows.Err()
 }
 
-// ListTrafficDaily returns the last days of traffic.
-func (s *Store) ListTrafficDaily(ctx context.Context, days int) ([]TrafficDaily, error) {
-	if days <= 0 {
-		days = 30
-	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02")
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT day, client_id, bytes_in, bytes_out, connections FROM traffic_daily
-		 WHERE day >= ? ORDER BY day`, cutoff)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []TrafficDaily
-	for rows.Next() {
-		var d TrafficDaily
-		if err := rows.Scan(&d.Day, &d.ClientID, &d.BytesIn, &d.BytesOut, &d.Connections); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
 func (s *Store) SumTrafficToday(ctx context.Context) (int64, error) {
 	var total int64
 	err := s.reader.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(bytes_in + bytes_out), 0) FROM traffic_daily
 		 WHERE day = strftime('%Y-%m-%d', 'now', 'localtime')`).Scan(&total)
 	return total, err
-}
-
-// DeleteExpiredData applies retention.
-func (s *Store) DeleteExpiredData(ctx context.Context, retention time.Duration) error {
-	if retention <= 0 {
-		return errors.New("store: non-positive retention")
-	}
-	cutoff := time.Now().UTC().Add(-retention).Unix()
-	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
-		for _, q := range []string{
-			`DELETE FROM ip_history WHERE last_seen < ?`,
-			`DELETE FROM audit_events WHERE ts < ?`,
-			`DELETE FROM webhook_log WHERE ts < ?`,
-			`DELETE FROM telemt_config_history WHERE ts < ?`,
-			`DELETE FROM ui_login_attempts WHERE ts < ?`,
-		} {
-			if _, err := tx.ExecContext(ctx, q, cutoff); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
 }
 
 func nullASN(v int64) any {
@@ -443,12 +397,6 @@ type MapClient struct {
 	ID       string
 	Username string
 	Points   int
-}
-
-// ListMapPoints returns the latest geolocated IP for each client.
-func (s *Store) ListMapPoints(ctx context.Context, limit int) ([]MapPoint, error) {
-	points, _, err := s.ListMapPointsFiltered(ctx, "", time.Time{}, limit)
-	return points, err
 }
 
 func scanMapPoints(rows *sql.Rows) ([]MapPoint, error) {
@@ -651,14 +599,4 @@ func (s *Store) RefreshIPGeo(ctx context.Context, lookup func(string) GeoInfo) (
 		return 0, err
 	}
 	return len(updates), nil
-}
-
-// CountNewCountries counts distinct non-local countries first seen since a time.
-func (s *Store) CountNewCountries(ctx context.Context, since time.Time) (int, error) {
-	var n int
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT country_code) FROM ip_history
-		 WHERE first_seen >= ? AND country_code IS NOT NULL AND country_code NOT IN ('', 'local')`,
-		since.UTC().Unix()).Scan(&n)
-	return n, err
 }

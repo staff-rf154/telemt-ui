@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 )
 
@@ -32,11 +31,6 @@ func FakeTLSSecret(secret, domain string) string {
 		return secret
 	}
 	return "ee" + secret + hex.EncodeToString([]byte(d))
-}
-
-// Display returns host:port with IPv6 brackets.
-func Display(host string, port int) string {
-	return net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
 func formatHost(host string) string {

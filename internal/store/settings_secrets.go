@@ -7,36 +7,6 @@ import (
 	"time"
 )
 
-// Setting is one key/value setting row.
-type Setting struct {
-	Key       string
-	Value     string
-	ValueType string
-	UpdatedAt time.Time
-	UpdatedBy string
-}
-
-// ListSettings returns all settings.
-func (s *Store) ListSettings(ctx context.Context) ([]Setting, error) {
-	rows, err := s.reader.QueryContext(ctx,
-		`SELECT key, value, value_type, updated_at, COALESCE(updated_by, '') FROM settings ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Setting
-	for rows.Next() {
-		var st Setting
-		var updated int64
-		if err := rows.Scan(&st.Key, &st.Value, &st.ValueType, &updated, &st.UpdatedBy); err != nil {
-			return nil, err
-		}
-		st.UpdatedAt = time.Unix(updated, 0).UTC()
-		out = append(out, st)
-	}
-	return out, rows.Err()
-}
-
 // TelemtSettings is the persisted Control API connection.
 type TelemtSettings struct {
 	APIURL    string

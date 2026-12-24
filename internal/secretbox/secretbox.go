@@ -83,12 +83,3 @@ func (b *Box) DecryptString(ciphertext []byte) (string, error) {
 	}
 	return string(plain), nil
 }
-
-// GenerateKey returns a fresh base64-encoded 32-byte key.
-func GenerateKey() (string, error) {
-	key := make([]byte, 32)
-	if _, err := io.ReadFull(rand.Reader, key); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(key), nil
-}

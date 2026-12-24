@@ -195,12 +195,6 @@ func (c *Client) Capabilities(ctx context.Context) (Capabilities, error) {
 	return out, err
 }
 
-// Health checks /v1/health.
-func (c *Client) Health(ctx context.Context) error {
-	_, err := c.do(ctx, http.MethodGet, "/v1/health", nil, nil)
-	return err
-}
-
 // SystemInfo is /v1/system/info.
 type SystemInfo struct {
 	Version               string  `json:"version"`
@@ -296,18 +290,6 @@ type ReloadResult struct {
 	Phase     string `json:"phase"`
 	ErrorCode string `json:"error_code,omitempty"`
 	Warnings  int    `json:"warning_count,omitempty"`
-}
-
-// Reload triggers POST /v1/system/reload.
-func (c *Client) Reload(ctx context.Context) (ReloadResult, error) {
-	var data struct {
-		ReloadID int64 `json:"reload_id"`
-	}
-	_, err := c.do(ctx, http.MethodPost, "/v1/system/reload", map[string]any{}, &data)
-	if err != nil {
-		return ReloadResult{}, err
-	}
-	return ReloadResult{ID: data.ReloadID}, nil
 }
 
 // ReloadStatus fetches /v1/system/reload/{id}.

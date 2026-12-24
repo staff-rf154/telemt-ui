@@ -22,7 +22,7 @@ import { CopyButton } from '../components/CopyButton';
 import { QrCard } from '../components/QrCard';
 import { Field } from '../components/Field';
 import { formToLimits, limitsToForm, parseTrusted, validateLimitsForm, type LimitsForm } from '../lib/clients';
-import { formatBytes, formatDate, formatDateTime, formatNumber, fromRFC3339, toRFC3339 } from '../lib/format';
+import { formatBytes, formatDateTime, formatNumber, fromRFC3339, toRFC3339 } from '../lib/format';
 import { notifyError, notifySuccess } from '../lib/toaster';
 
 type Tab = 'overview' | 'connections' | 'limits' | 'audit';
@@ -543,9 +543,4 @@ function AuditTab({ clientId }: { clientId: string }) {
       empty={<EmptyBlock title="История пуста" description="Здесь появятся действия с клиентом." />}
     />
   );
-}
-
-export function ClientExpiryHint({ expiresAt }: { expiresAt?: string }) {
-  if (!expiresAt) return null;
-  return <span className="hint">до {formatDate(expiresAt)}</span>;
 }

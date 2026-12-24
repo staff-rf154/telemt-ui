@@ -41,17 +41,6 @@ export function formatDateTime(value: string | number | null | undefined): strin
   }).format(date);
 }
 
-export function formatDate(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === '') {
-    return '—';
-  }
-  const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return '—';
-  }
-  return new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
-}
-
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || Number.isNaN(seconds)) {
     return '—';
