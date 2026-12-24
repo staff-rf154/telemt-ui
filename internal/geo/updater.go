@@ -26,14 +26,15 @@ const (
 
 // UpdateStatus is a snapshot of the background updater state.
 type UpdateStatus struct {
-	Enabled     bool
-	Interval    time.Duration
-	Source      string
-	LastChecked time.Time
-	LastSuccess time.Time
-	LastError   string
-	CityVersion string
-	ASNVersion  string
+	Enabled        bool
+	Interval       time.Duration
+	Source         string
+	FallbackSource string
+	LastChecked    time.Time
+	LastSuccess    time.Time
+	LastError      string
+	CityVersion    string
+	ASNVersion     string
 }
 
 type updateFile struct {
@@ -59,16 +60,23 @@ type headMeta struct {
 // Updater periodically downloads GeoLite2 City/ASN databases from the
 // sapics/ip-location-db release and asks the caller to reload the resolver.
 type Updater struct {
-	sourceURL   string
-	fallbackURL string
-	destDir     string
-	interval    time.Duration
-	client      *http.Client
-	logf        func(string, ...any)
-	reload      func(Paths) error
+	sourceURL    string
+	fallbackURL  string
+	destDir      string
+	interval     time.Duration
+	initialDelay time.Duration
+	client       *http.Client
+	logf         func(string, ...any)
+	reload       func(Paths) error
+	wake         chan struct{}
 
-	mu     sync.Mutex
-	status UpdateStatus
+	checkMu sync.Mutex
+	mu      sync.Mutex
+	status  UpdateStatus
+}
+
+func normalizeUpdateSource(v string) string {
+	return strings.TrimRight(strings.TrimSpace(v), "/")
 }
 
 // NewUpdater creates a GeoIP updater. interval <= 0 disables automatic checks.
@@ -76,19 +84,48 @@ func NewUpdater(sourceURL, fallbackURL, destDir string, interval time.Duration, 
 	if logf == nil {
 		logf = log.Default().Printf
 	}
+	source := normalizeUpdateSource(sourceURL)
+	fallback := normalizeUpdateSource(fallbackURL)
+	dest := strings.TrimSpace(destDir)
 	return &Updater{
-		sourceURL:   strings.TrimRight(strings.TrimSpace(sourceURL), "/"),
-		fallbackURL: strings.TrimRight(strings.TrimSpace(fallbackURL), "/"),
-		destDir:     strings.TrimSpace(destDir),
-		interval:    interval,
-		client:      &http.Client{},
-		logf:        logf,
-		reload:      reload,
+		sourceURL:    source,
+		fallbackURL:  fallback,
+		destDir:      dest,
+		interval:     interval,
+		initialDelay: 5 * time.Second,
+		client:       &http.Client{},
+		logf:         logf,
+		reload:       reload,
+		wake:         make(chan struct{}, 1),
 		status: UpdateStatus{
-			Enabled:  interval > 0 && strings.TrimSpace(sourceURL) != "" && strings.TrimSpace(destDir) != "",
-			Interval: interval,
-			Source:   strings.TrimSpace(sourceURL),
+			Enabled:        interval > 0 && source != "" && dest != "",
+			Interval:       interval,
+			Source:         source,
+			FallbackSource: fallback,
 		},
+	}
+}
+
+// Configure updates the source, fallback source and check interval at runtime.
+func (u *Updater) Configure(sourceURL, fallbackURL string, interval time.Duration) {
+	if u == nil {
+		return
+	}
+	source := normalizeUpdateSource(sourceURL)
+	fallback := normalizeUpdateSource(fallbackURL)
+	u.mu.Lock()
+	u.sourceURL = source
+	u.fallbackURL = fallback
+	u.interval = interval
+	u.status.Enabled = interval > 0 && source != "" && u.destDir != ""
+	u.status.Interval = interval
+	u.status.Source = source
+	u.status.FallbackSource = fallback
+	u.status.LastError = ""
+	u.mu.Unlock()
+	select {
+	case u.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -98,25 +135,66 @@ func (u *Updater) Start(ctx context.Context) {
 	if u == nil {
 		return
 	}
-	u.mu.Lock()
-	enabled := u.status.Enabled
-	interval := u.interval
-	u.mu.Unlock()
-	if !enabled {
-		return
-	}
 	go func() {
-		timer := time.NewTimer(5 * time.Second)
-		defer timer.Stop()
+		timer := time.NewTimer(time.Hour)
+		if !timer.Stop() {
+			<-timer.C
+		}
+		var timerC <-chan time.Time
+		reset := func(d time.Duration) {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(d)
+			timerC = timer.C
+		}
+		stop := func() {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timerC = nil
+		}
+		current := func() (bool, time.Duration) {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			return u.status.Enabled, u.interval
+		}
+		if enabled, _ := current(); enabled {
+			reset(u.initialDelay)
+		}
 		for {
 			select {
 			case <-ctx.Done():
+				stop()
 				return
-			case <-timer.C:
+			case <-u.wake:
+				if enabled, _ := current(); enabled {
+					reset(u.initialDelay)
+				} else {
+					stop()
+				}
+			case <-timerC:
+				timerC = nil
+				if enabled, _ := current(); !enabled {
+					continue
+				}
 				if err := u.Check(ctx); err != nil {
 					u.logf("geoip update: %v", err)
 				}
-				timer.Reset(interval)
+				if enabled, interval := current(); enabled {
+					if interval <= 0 {
+						interval = time.Hour
+					}
+					reset(interval)
+				} else {
+					stop()
+				}
 			}
 		}
 	}()
@@ -132,20 +210,39 @@ func (u *Updater) Status() UpdateStatus {
 	return u.status
 }
 
-// Check performs one update check and download cycle.
+// Check performs one update check when automatic updates are enabled.
 func (u *Updater) Check(ctx context.Context) error {
 	if u == nil {
 		return nil
 	}
 	u.mu.Lock()
-	if !u.status.Enabled {
-		u.mu.Unlock()
+	enabled := u.status.Enabled
+	u.mu.Unlock()
+	if !enabled {
 		return nil
 	}
+	return u.check(ctx)
+}
+
+// CheckNow performs one update check regardless of the schedule.
+func (u *Updater) CheckNow(ctx context.Context) error {
+	if u == nil {
+		return errors.New("geoip updater unavailable")
+	}
+	return u.check(ctx)
+}
+
+func (u *Updater) check(ctx context.Context) error {
+	u.checkMu.Lock()
+	defer u.checkMu.Unlock()
+	u.mu.Lock()
 	source := u.sourceURL
 	fallback := u.fallbackURL
 	destDir := u.destDir
 	u.mu.Unlock()
+	if destDir == "" || source == "" {
+		return u.fail(errors.New("источник обновления GeoIP не настроен"))
+	}
 
 	now := time.Now().UTC()
 	u.mu.Lock()
@@ -191,9 +288,10 @@ func (u *Updater) Check(ctx context.Context) error {
 	cityV4Target := CityV4Path(destDir)
 	cityV6Target := CityV6Path(destDir)
 	asnTarget := ASNPath(destDir)
-	needCityV4 := needsUpdate(manifest.CityV4, heads.cityV4, cityV4Target)
-	needCityV6 := needsUpdate(manifest.CityV6, heads.cityV6, cityV6Target)
-	needASN := needsUpdate(manifest.ASN, heads.asn, asnTarget)
+	force := manifest.Source != base
+	needCityV4 := force || needsUpdate(manifest.CityV4, heads.cityV4, cityV4Target)
+	needCityV6 := force || needsUpdate(manifest.CityV6, heads.cityV6, cityV6Target)
+	needASN := force || needsUpdate(manifest.ASN, heads.asn, asnTarget)
 	if !needCityV4 && !needCityV6 && !needASN {
 		u.success(manifest)
 		return nil

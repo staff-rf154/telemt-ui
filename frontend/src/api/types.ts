@@ -473,6 +473,7 @@ export interface GeoIPUpdateStatus {
   enabled: boolean;
   interval_seconds: number;
   source: string;
+  fallback_source?: string;
   last_checked?: string;
   last_success?: string;
   last_error?: string;
@@ -495,6 +496,17 @@ export interface GeoIPUploadResponse {
   enriched: number;
   settings: GeoIPStatusResponse;
   warning?: string;
+}
+
+export interface GeoIPUpdateSettingsResponse {
+  ok: boolean;
+  settings: GeoIPStatusResponse;
+}
+
+export interface GeoIPCheckResponse {
+  ok: boolean;
+  error?: string;
+  settings: GeoIPStatusResponse;
 }
 
 export interface MapPoint {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ type geoUpdateStatusDTO struct {
 	Enabled         bool       `json:"enabled"`
 	IntervalSeconds int64      `json:"interval_seconds"`
 	Source          string     `json:"source"`
+	FallbackSource  string     `json:"fallback_source,omitempty"`
 	LastChecked     *time.Time `json:"last_checked,omitempty"`
 	LastSuccess     *time.Time `json:"last_success,omitempty"`
 	LastError       string     `json:"last_error,omitempty"`
@@ -94,6 +96,7 @@ func (s *Server) geoStatus() geoStatusDTO {
 			Enabled:         st.Enabled,
 			IntervalSeconds: int64(st.Interval / time.Second),
 			Source:          st.Source,
+			FallbackSource:  st.FallbackSource,
 			LastError:       st.LastError,
 			CityVersion:     st.CityVersion,
 			ASNVersion:      st.ASNVersion,
@@ -160,6 +163,96 @@ func samePath(a, b string) bool {
 
 func (s *Server) handleGetGeoIP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.geoStatus())
+}
+
+func normalizeGeoUpdateURL(raw string, required bool) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		if required {
+			return "", errors.New("URL источника обязателен")
+		}
+		return "", nil
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return "", errors.New("URL не должен содержать пробелы")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("Укажите корректный http(s) URL")
+	}
+	if u.User != nil {
+		return "", errors.New("URL не должен содержать логин или пароль")
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+func (s *Server) handleSetGeoIPUpdate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Source          string `json:"source"`
+		FallbackSource  string `json:"fallback_source"`
+		IntervalSeconds int64  `json:"interval_seconds"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	source, err := normalizeGeoUpdateURL(body.Source, true)
+	if err != nil {
+		writeFieldErr(w, http.StatusBadRequest, "Проверьте источник обновления", map[string]string{
+			"source": err.Error(),
+		})
+		return
+	}
+	fallback, err := normalizeGeoUpdateURL(body.FallbackSource, false)
+	if err != nil {
+		writeFieldErr(w, http.StatusBadRequest, "Проверьте резервный источник", map[string]string{
+			"fallback_source": err.Error(),
+		})
+		return
+	}
+	const maxIntervalSeconds = int64((365 * 24 * time.Hour) / time.Second)
+	if body.IntervalSeconds < 0 || body.IntervalSeconds > maxIntervalSeconds {
+		writeFieldErr(w, http.StatusBadRequest, "Проверьте расписание", map[string]string{
+			"interval_seconds": "Интервал должен быть от 0 до 8760 часов",
+		})
+		return
+	}
+	settings := store.GeoIPUpdateSettings{
+		Source:          source,
+		FallbackSource:  fallback,
+		IntervalSeconds: body.IntervalSeconds,
+	}
+	if err := s.store.SetGeoIPUpdateSettings(r.Context(), settings, userFrom(r.Context()).Username); err != nil {
+		s.storeError(w, err, "Не удалось сохранить настройки автообновления GeoIP")
+		return
+	}
+	if s.geoUpdater != nil {
+		s.geoUpdater.Configure(source, fallback, time.Duration(body.IntervalSeconds)*time.Second)
+	}
+	s.audit(r, "settings.geoip.update", source, "")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"settings": s.geoStatus(),
+	})
+}
+
+func (s *Server) handleCheckGeoIP(w http.ResponseWriter, r *http.Request) {
+	if s.geoUpdater == nil {
+		writeErr(w, http.StatusServiceUnavailable, "geo_unavailable", "Обновление GeoIP не инициализировано")
+		return
+	}
+	err := s.geoUpdater.CheckNow(r.Context())
+	resp := map[string]any{
+		"ok":       err == nil,
+		"settings": s.geoStatus(),
+	}
+	if err != nil {
+		resp["error"] = err.Error()
+	}
+	s.audit(r, "settings.geoip.check", "geoip", "")
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleUploadGeoIP(w http.ResponseWriter, r *http.Request) {

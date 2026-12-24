@@ -106,6 +106,8 @@ IP берётся из `RemoteAddr`. Если запрос пришёл с до�
 | PUT | `/api/settings/tls` | admin | `{mode}` → `{ok, restart_required, settings}` |
 | POST | `/api/settings/tls/upload` | admin | multipart `cert`, `key` → `{ok, restart_required, settings}` |
 | GET | `/api/settings/geoip` | вход | `{available, build_time?, city, asn, update?}` — статус баз GeoIP и автообновления |
+| PUT | `/api/settings/geoip/update` | admin | `{source, fallback_source?, interval_seconds}` → `{ok, settings}` — источник, резервный URL и интервал (0 — выключено); хранится в БД и применяется без перезапуска |
+| POST | `/api/settings/geoip/check` | admin | → `{ok, error?, settings}` — ручная проверка обновлений GeoIP |
 | POST | `/api/settings/geoip/upload` | admin | multipart `kind=city\|asn`, `file` (`.mmdb`, до 300 МиБ) → `{ok, kind, database_type, enriched, settings, warning?}` |
 | GET | `/api/map/points` | вход | `?client_id=&days=30` → `{points, clients, total, truncated, days, client_id?}` |
 | GET | `/api/map/address` | вход | `?lat=&lon=` → `{address, street?, house?, city?, country?}` — обратное геокодирование (Nominatim, кеш) |
@@ -126,13 +128,19 @@ combined `GeoLite2-City.mmdb`), затем split-базы sapics
 `TELEMT_UI_GEOIP_DIR` (по умолчанию `/var/lib/telemt-ui/geoip`), резолвер
 перезагружается сразу, а накопленные строки `ip_history` обогащаются
 (`enriched` — число обновлённых IP); перезапуск панели не требуется.
-`update` — `{enabled, interval_seconds, source, last_checked?, last_success?, last_error?, city_version?, asn_version?}`:
+`update` — `{enabled, interval_seconds, source, fallback_source?, last_checked?, last_success?, last_error?, city_version?, asn_version?}`:
 фоновый updater периодически (по умолчанию 24h, `0` — выключить) проверяет
 `geolite2-city-ipv4.mmdb`, `geolite2-city-ipv6.mmdb` и `geolite2-asn.mmdb`
-из sapics/ip-location-db (`TELEMT_UI_GEOIP_UPDATE_URL`, fallback
-`TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL`), скачивает изменившиеся файлы,
+из настроенного источника (по умолчанию sapics/ip-location-db;
+`TELEMT_UI_GEOIP_UPDATE_URL`, fallback `TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL`,
+интервал `TELEMT_UI_GEOIP_UPDATE_INTERVAL`), скачивает изменившиеся файлы,
 валидирует mmdb, атомарно сохраняет в `GeoIPDir/auto`, перезагружает резолвер
 и обогащает историю; при ошибке предыдущие базы остаются активными.
+Настройки из UI (`PUT /api/settings/geoip/update`) сохраняются в БД и важнее
+env; смена источника, резервного URL или интервала перестраивает фоновый цикл
+без перезапуска панели. При смене источника базы перекачиваются заново.
+`POST /api/settings/geoip/check` запускает проверку вручную (в том числе при
+выключенном расписании) и возвращает `ok`, `error?` и обновлённый `settings`.
 `city_version` — версии City (для split-баз через `+`).
 `GET /api/map/points` возвращает точки с координатами, клиентов для фильтра,
 `active` по live-статистике telemt; `days=0` — всё время, максимум 5000 точек

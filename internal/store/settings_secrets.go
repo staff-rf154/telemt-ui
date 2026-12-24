@@ -3,9 +3,42 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
+
+const geoipUpdateSettingKey = "geoip.update"
+
+// GeoIPUpdateSettings is the persisted GeoIP updater configuration.
+type GeoIPUpdateSettings struct {
+	Source          string `json:"source"`
+	FallbackSource  string `json:"fallback_source"`
+	IntervalSeconds int64  `json:"interval_seconds"`
+}
+
+// GetGeoIPUpdateSettings returns saved GeoIP updater settings.
+func (s *Store) GetGeoIPUpdateSettings(ctx context.Context) (GeoIPUpdateSettings, error) {
+	raw, err := s.GetSetting(ctx, geoipUpdateSettingKey)
+	if err != nil {
+		return GeoIPUpdateSettings{}, err
+	}
+	var out GeoIPUpdateSettings
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return GeoIPUpdateSettings{}, fmt.Errorf("store: decode %s: %w", geoipUpdateSettingKey, err)
+	}
+	return out, nil
+}
+
+// SetGeoIPUpdateSettings persists GeoIP updater settings.
+func (s *Store) SetGeoIPUpdateSettings(ctx context.Context, settings GeoIPUpdateSettings, updatedBy string) error {
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	return s.SetSetting(ctx, geoipUpdateSettingKey, string(data), "json", updatedBy)
+}
 
 // TelemtSettings is the persisted Control API connection.
 type TelemtSettings struct {

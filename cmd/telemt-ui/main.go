@@ -185,9 +185,17 @@ func serve(logger *log.Logger) error {
 	geoPaths := resolveGeoPaths()
 	logger.Printf("geoip: city=%s city_ipv4=%s city_ipv6=%s asn=%s", geoPaths.City, geoPaths.CityV4, geoPaths.CityV6, geoPaths.ASN)
 	geoResolver := geo.New(geoPaths, logger.Printf)
+	geoUpdateSource, geoUpdateFallback, geoUpdateInterval := cfg.GeoIPUpdateURL, cfg.GeoIPUpdateFallbackURL, cfg.GeoIPUpdateInterval
+	if gs, err := st.GetGeoIPUpdateSettings(ctx); err == nil {
+		geoUpdateSource = gs.Source
+		geoUpdateFallback = gs.FallbackSource
+		geoUpdateInterval = time.Duration(gs.IntervalSeconds) * time.Second
+	} else if !errors.Is(err, store.ErrNotFound) {
+		logger.Printf("geoip: read update settings: %v", err)
+	}
 	geoUpdater := geo.NewUpdater(
-		cfg.GeoIPUpdateURL, cfg.GeoIPUpdateFallbackURL, geo.AutoDir(cfg.GeoIPDir),
-		cfg.GeoIPUpdateInterval, logger.Printf,
+		geoUpdateSource, geoUpdateFallback, geo.AutoDir(cfg.GeoIPDir),
+		geoUpdateInterval, logger.Printf,
 		func(_ geo.Paths) error {
 			if err := geoResolver.Reload(resolveGeoPaths()); err != nil {
 				return err

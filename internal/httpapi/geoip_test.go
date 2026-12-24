@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -258,5 +259,219 @@ func TestHandleGetGeoIPStatusReportsSourceAndUpdater(t *testing.T) {
 	}
 	if resp.Update == nil || !resp.Update.Enabled || resp.Update.IntervalSeconds != 86400 {
 		t.Fatalf("update status = %+v", resp.Update)
+	}
+}
+
+func geoUpdateRequest(t *testing.T, method string, body any) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, "/api/settings/geoip/update", &buf)
+	req.Header.Set("Content-Type", "application/json")
+	return req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "admin", Username: "admin"}))
+}
+
+func TestHandleSetGeoIPUpdate(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	dir := t.TempDir()
+	srv.cfg = &config.Config{GeoIPDir: dir}
+	srv.geo = geo.New(geo.Paths{}, nil)
+	defer srv.geo.Close()
+	srv.geoUpdater = geo.NewUpdater("https://old.example/latest", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
+
+	rec := httptest.NewRecorder()
+	srv.handleSetGeoIPUpdate(rec, geoUpdateRequest(t, http.MethodPut, map[string]any{
+		"source":           "https://example.com/latest/",
+		"fallback_source":  "https://fallback.example/latest/",
+		"interval_seconds": 3600,
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK       bool         `json:"ok"`
+		Settings geoStatusDTO `json:"settings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !resp.OK || resp.Settings.Update == nil {
+		t.Fatalf("response = %+v", resp)
+	}
+	up := resp.Settings.Update
+	if up.Source != "https://example.com/latest" || up.FallbackSource != "https://fallback.example/latest" ||
+		up.IntervalSeconds != 3600 || !up.Enabled {
+		t.Fatalf("update = %+v", up)
+	}
+	saved, err := srv.store.GetGeoIPUpdateSettings(context.Background())
+	if err != nil {
+		t.Fatalf("stored settings: %v", err)
+	}
+	if saved.Source != "https://example.com/latest" || saved.FallbackSource != "https://fallback.example/latest" ||
+		saved.IntervalSeconds != 3600 {
+		t.Fatalf("saved = %+v", saved)
+	}
+	st := srv.geoUpdater.Status()
+	if st.Source != "https://example.com/latest" || st.FallbackSource != "https://fallback.example/latest" ||
+		st.Interval != time.Hour || !st.Enabled {
+		t.Fatalf("updater = %+v", st)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.handleSetGeoIPUpdate(rec, geoUpdateRequest(t, http.MethodPut, map[string]any{
+		"source":           "https://example.com/latest",
+		"fallback_source":  "",
+		"interval_seconds": 0,
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	resp = struct {
+		OK       bool         `json:"ok"`
+		Settings geoStatusDTO `json:"settings"`
+	}{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode disable: %v", err)
+	}
+	if resp.Settings.Update == nil || resp.Settings.Update.Enabled || resp.Settings.Update.IntervalSeconds != 0 ||
+		resp.Settings.Update.FallbackSource != "" {
+		t.Fatalf("disabled update = %+v", resp.Settings.Update)
+	}
+}
+
+func TestHandleSetGeoIPUpdateRejectsInvalid(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	dir := t.TempDir()
+	srv.cfg = &config.Config{GeoIPDir: dir}
+	srv.geo = geo.New(geo.Paths{}, nil)
+	defer srv.geo.Close()
+	srv.geoUpdater = geo.NewUpdater("https://old.example/latest", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
+
+	cases := []struct {
+		name  string
+		field string
+		body  map[string]any
+	}{
+		{name: "empty source", field: "source", body: map[string]any{"source": "", "interval_seconds": 3600}},
+		{name: "bad scheme", field: "source", body: map[string]any{"source": "ftp://example.com/latest", "interval_seconds": 3600}},
+		{name: "credentials", field: "source", body: map[string]any{"source": "https://user:pass@example.com/latest", "interval_seconds": 3600}},
+		{name: "bad fallback", field: "fallback_source", body: map[string]any{"source": "https://example.com/latest", "fallback_source": "not a url", "interval_seconds": 3600}},
+		{name: "negative interval", field: "interval_seconds", body: map[string]any{"source": "https://example.com/latest", "interval_seconds": -1}},
+		{name: "too large interval", field: "interval_seconds", body: map[string]any{"source": "https://example.com/latest", "interval_seconds": 365*24*3600 + 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			srv.handleSetGeoIPUpdate(rec, geoUpdateRequest(t, http.MethodPut, tc.body))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			var payload struct {
+				Fields map[string]string `json:"fields"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if payload.Fields[tc.field] == "" {
+				t.Fatalf("missing field %q in %s", tc.field, rec.Body.String())
+			}
+		})
+	}
+	if st := srv.geoUpdater.Status(); st.Source != "https://old.example/latest" || st.Interval != 24*time.Hour {
+		t.Fatalf("updater changed by invalid requests: %+v", st)
+	}
+}
+
+func TestHandleCheckGeoIP(t *testing.T) {
+	srv, closeStore := newImportTestServer(t)
+	defer closeStore()
+	dir := t.TempDir()
+	srv.cfg = &config.Config{GeoIPDir: dir}
+	srv.geo = geo.New(geo.Paths{}, nil)
+	defer srv.geo.Close()
+
+	cityV4, err := os.ReadFile(filepath.Join("..", "geo", "testdata", "city-v4.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cityV6, err := os.ReadFile(filepath.Join("..", "geo", "testdata", "city-v6.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asn, err := os.ReadFile(filepath.Join("..", "geo", "testdata", "asn-flat.mmdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var content []byte
+		switch filepath.Base(r.URL.Path) {
+		case "geolite2-city-ipv4.mmdb":
+			content = cityV4
+		case "geolite2-city-ipv6.mmdb":
+			content = cityV6
+		case "geolite2-asn.mmdb":
+			content = asn
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", `"`+filepath.Base(r.URL.Path)+`-v1"`)
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		if r.Method == http.MethodHead {
+			return
+		}
+		_, _ = w.Write(content)
+	}))
+	defer server.Close()
+
+	reloads := 0
+	srv.geoUpdater = geo.NewUpdater(server.URL, "", geo.AutoDir(dir), 0, nil, func(geo.Paths) error {
+		reloads++
+		return nil
+	})
+	rec := httptest.NewRecorder()
+	srv.handleCheckGeoIP(rec, geoUpdateRequest(t, http.MethodPost, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK       bool         `json:"ok"`
+		Error    string       `json:"error"`
+		Settings geoStatusDTO `json:"settings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !resp.OK || resp.Error != "" || resp.Settings.Update == nil ||
+		resp.Settings.Update.LastSuccess == nil || resp.Settings.Update.CityVersion == "" ||
+		resp.Settings.Update.ASNVersion == "" {
+		t.Fatalf("check response = %+v", resp)
+	}
+	if reloads != 1 {
+		t.Fatalf("reloads = %d, want 1", reloads)
+	}
+
+	srv.geoUpdater.Configure("http://127.0.0.1:1", "", 0)
+	rec = httptest.NewRecorder()
+	srv.handleCheckGeoIP(rec, geoUpdateRequest(t, http.MethodPost, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("failure status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	resp = struct {
+		OK       bool         `json:"ok"`
+		Error    string       `json:"error"`
+		Settings geoStatusDTO `json:"settings"`
+	}{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode failure: %v", err)
+	}
+	if resp.OK || resp.Error == "" || resp.Settings.Update == nil || resp.Settings.Update.LastError == "" {
+		t.Fatalf("failure response = %+v", resp)
 	}
 }
