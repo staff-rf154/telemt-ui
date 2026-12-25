@@ -13,7 +13,7 @@ type Props = {
   onCreated: (client: Client) => void;
 };
 
-export function ClientCreateDialog({ open, onClose, onCreated }: Props) {
+function ClientCreateDialog({ open, onClose, onCreated }: Props) {
   const [username, setUsername] = useState('');
   const [note, setNote] = useState('');
   const [adTag, setAdTag] = useState('');

@@ -39,8 +39,8 @@ func TestHandleMapPointsFilterOrderAndActive(t *testing.T) {
 		{ClientID: alice.ID, IP: "203.0.113.99", CountryCode: "RU", FirstSeen: first, LastSeen: first},
 	}
 	for _, rec := range records {
-		if err := srv.store.UpsertIPHistory(ctx, rec); err != nil {
-			t.Fatalf("upsert %s: %v", rec.IP, err)
+		if _, err := srv.store.InsertIPHistory(ctx, rec); err != nil {
+			t.Fatalf("insert %s: %v", rec.IP, err)
 		}
 	}
 
@@ -134,8 +134,8 @@ func TestHandleMapPointsWithoutClientReturnsLatestPerClientInPeriod(t *testing.T
 		{ClientID: carol.ID, IP: "192.0.2.3", Latitude: ptrFloat(48.8), Longitude: ptrFloat(2.3), FirstSeen: old, LastSeen: old},
 	}
 	for _, rec := range records {
-		if err := srv.store.UpsertIPHistory(ctx, rec); err != nil {
-			t.Fatalf("upsert %s: %v", rec.IP, err)
+		if _, err := srv.store.InsertIPHistory(ctx, rec); err != nil {
+			t.Fatalf("insert %s: %v", rec.IP, err)
 		}
 	}
 
@@ -172,11 +172,11 @@ func TestHandleMapPointsViewerHidesIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create client: %v", err)
 	}
-	if err := srv.store.UpsertIPHistory(ctx, store.IPRecord{
+	if _, err := srv.store.InsertIPHistory(ctx, store.IPRecord{
 		ClientID: client.ID, IP: "203.0.113.10", CountryCode: "RU",
 		Latitude: ptrFloat(55.7), Longitude: ptrFloat(37.6),
 	}); err != nil {
-		t.Fatalf("upsert: %v", err)
+		t.Fatalf("insert: %v", err)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/map/points", nil)
@@ -274,8 +274,8 @@ func TestClientActivityPeriod(t *testing.T) {
 		{ClientID: client.ID, IP: "203.0.113.1", FirstSeen: last, LastSeen: last},
 		{ClientID: client.ID, IP: "203.0.113.2", FirstSeen: first, LastSeen: first},
 	} {
-		if err := srv.store.UpsertIPHistory(ctx, rec); err != nil {
-			t.Fatalf("upsert %s: %v", rec.IP, err)
+		if _, err := srv.store.InsertIPHistory(ctx, rec); err != nil {
+			t.Fatalf("insert %s: %v", rec.IP, err)
 		}
 	}
 

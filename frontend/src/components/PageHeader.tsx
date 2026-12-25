@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
-export type Crumb = { label: string; to?: string };
+type Crumb = { label: string; to?: string };
 
 type Props = {
   title: string;

@@ -2,7 +2,7 @@ import { Button } from '@gravity-ui/uikit';
 import { Copy } from '@gravity-ui/icons';
 import { notifyError, notifySuccess } from '../lib/toaster';
 
-export async function copyText(text: string, successMessage = 'Скопировано') {
+async function copyText(text: string, successMessage = 'Скопировано') {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);

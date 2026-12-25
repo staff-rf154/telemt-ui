@@ -73,16 +73,14 @@
 - Откат не автоматический: восстановление — замена файла БД при
   остановленном `web`.
 
-## Бэкап и retention (планируется, PR-5/PR-7)
-
-Таблицы `backup_schedule`, `backup_status`, `quota_reset_*` созданы в
-начальной схеме; фоновые задачи бэкапа и очистки подключаются в следующих PR.
+## Бэкап и восстановление
 
 - Бэкап: `VACUUM INTO` по расписанию (`backup_schedule`), статус —
-  `backup_status`.
-- Восстановление: остановить `web`, заменить файл БД, запустить `web`.
-- Retention: очистка `ip_history`, `audit_events`, `webhook_log`,
-  `telemt_config_history` по `TELEMT_UI_RETENTION` (по умолчанию 720h).
+  `backup_status`; старые бэкапы удаляются по `Keep` (по умолчанию 7).
+- Восстановление: загрузка бэкапа через API или замена файла БД при
+  остановленном `web`; pending-restore применяется при следующем старте.
+- Очистка старых записей (`ip_history`, `audit_events`, `webhook_log`,
+  `telemt_config_history`) пока не реализована.
 
 ## Тесты
 

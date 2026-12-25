@@ -54,7 +54,7 @@ export interface ClientLimits {
   rate_limit_down_bps: number | null;
 }
 
-export interface ClientQuota {
+interface ClientQuota {
   period_start?: string;
   used_bytes: number;
 }
@@ -97,7 +97,7 @@ export interface ClientListResponse {
   traffic_today_total: number;
 }
 
-export interface ClientImportRow {
+interface ClientImportRow {
   row: number;
   username?: string;
   status: 'created' | 'updated' | 'failed';
@@ -143,7 +143,7 @@ export interface ClientIPsResponse {
   page_size: number;
 }
 
-export interface TrafficDaily {
+interface TrafficDaily {
   Day: string;
   ClientID: string;
   BytesIn: number;
@@ -151,7 +151,7 @@ export interface TrafficDaily {
   Connections: number;
 }
 
-export interface TrafficTotals {
+interface TrafficTotals {
   ClientID: string;
   BytesIn: number;
   BytesOut: number;
@@ -182,7 +182,7 @@ export interface AuditResponse {
   page_size: number;
 }
 
-export interface TelemtCapabilities {
+interface TelemtCapabilities {
   api_version: string;
   schema_version: number;
   software_version: string;
@@ -207,7 +207,7 @@ export interface TelemtStatus {
   capabilities?: TelemtCapabilities;
 }
 
-export interface SystemInfo {
+interface SystemInfo {
   version: string;
   target_arch: string;
   target_os: string;
@@ -218,7 +218,7 @@ export interface SystemInfo {
   uptime_seconds: number;
 }
 
-export interface ContainerState {
+interface ContainerState {
   Status: string;
   Running: boolean;
   Restarting: boolean;
@@ -232,7 +232,7 @@ export interface TelemtStatusResponse {
   container_error?: string;
 }
 
-export interface LinkSettings {
+interface LinkSettings {
   Host: string;
   Port: number;
   Source: string;
@@ -307,14 +307,14 @@ export interface ConfigApplyResult {
   history_id?: number;
 }
 
-export interface BackupSchedule {
+interface BackupSchedule {
   Enabled: boolean;
   IntervalSecs: number;
   Keep: number;
   UpdatedAt: string;
 }
 
-export interface BackupStatus {
+interface BackupStatus {
   LastStartedAt?: string;
   LastFinishedAt?: string;
   LastStatus: string;
@@ -323,7 +323,7 @@ export interface BackupStatus {
   NextRunAt?: string;
 }
 
-export interface QuotaResetSchedule {
+interface QuotaResetSchedule {
   Enabled: boolean;
   IntervalSecs: number;
   UpdatedAt: string;
@@ -348,7 +348,7 @@ export interface TOTPSetupResponse {
   recovery_codes: string[];
 }
 
-export interface SponsorApplyResult {
+interface SponsorApplyResult {
   applied: number;
   assignments: number;
   global_applied: boolean;
@@ -407,7 +407,7 @@ export interface SponsorImpression {
   last_seen: string;
 }
 
-export interface SponsorStat {
+interface SponsorStat {
   sponsor_id: string;
   sponsor_name: string;
   today: number;
@@ -434,7 +434,7 @@ export interface RotationResult {
 
 export type TLSMode = 'selfsigned' | 'custom';
 
-export interface TLSCertInfo {
+interface TLSCertInfo {
   subject: string;
   issuer: string;
   dns_names: string[];
@@ -469,7 +469,7 @@ export interface GeoIPDatabaseStatus {
   source?: 'uploaded' | 'auto' | 'env' | 'bundled' | 'custom' | string;
 }
 
-export interface GeoIPUpdateStatus {
+interface GeoIPUpdateStatus {
   enabled: boolean;
   interval_seconds: number;
   source: string;
@@ -526,7 +526,7 @@ export interface MapPoint {
   active: boolean;
 }
 
-export interface MapClientOption {
+interface MapClientOption {
   id: string;
   username: string;
   points: number;

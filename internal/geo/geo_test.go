@@ -95,8 +95,7 @@ func TestResolverReloadKeepsOldOnErrorAndLocalLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := New(Paths{}, nil)
-	defer r.Close()
-	if r.Available() {
+	if r.Status().Available {
 		t.Fatal("empty resolver must be unavailable")
 	}
 	if info := r.Lookup("192.168.1.1"); !info.Local || info.CountryCode != "local" {
@@ -105,13 +104,13 @@ func TestResolverReloadKeepsOldOnErrorAndLocalLookup(t *testing.T) {
 	if err := r.Reload(Paths{City: bad}); err == nil {
 		t.Fatal("expected reload error for invalid db")
 	}
-	if r.Available() {
+	if r.Status().Available {
 		t.Fatal("resolver must remain unavailable after failed reload")
 	}
 	if err := r.Reload(Paths{}); err != nil {
 		t.Fatalf("reload empty: %v", err)
 	}
-	if r.Available() {
+	if r.Status().Available {
 		t.Fatal("resolver must remain unavailable with empty paths")
 	}
 }
@@ -123,12 +122,10 @@ func TestResolverSplitSapicsLookupAndStatus(t *testing.T) {
 		ASN:    filepath.Join("testdata", "asn-flat.mmdb"),
 	}
 	r := New(paths, nil)
-	defer r.Close()
-	if !r.Available() {
+	st := r.Status()
+	if !st.Available {
 		t.Fatal("split resolver must be available")
 	}
-
-	st := r.Status()
 	if !st.City.Loaded || !st.ASN.Loaded || st.City.DatabaseType != "city ipv4+ipv6" {
 		t.Fatalf("status = %+v", st)
 	}
@@ -164,7 +161,6 @@ func TestResolverSplitSapicsLookupAndStatus(t *testing.T) {
 
 func TestLocalNovosibirskSubnets(t *testing.T) {
 	r := New(Paths{}, nil)
-	defer r.Close()
 	for _, ip := range []string{"10.54.0.1", "10.54.255.254", "172.54.1.1", "172.54.255.254"} {
 		info := r.Lookup(ip)
 		if !info.Local || info.CountryCode != "local" || info.CountryName != "Локальный" || info.City != "Новосибирск" {

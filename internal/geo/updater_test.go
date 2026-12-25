@@ -200,6 +200,13 @@ func TestUpdaterStartReconfiguresSchedule(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("updater did not run after live configure")
 	}
+	deadline := time.Now().Add(3 * time.Second)
+	for u.Status().LastSuccess.IsZero() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if u.Status().LastSuccess.IsZero() {
+		t.Fatal("updater did not finish applying update")
+	}
 	if got := downloads(); got != 3 {
 		t.Fatalf("downloads = %d, want 3", got)
 	}

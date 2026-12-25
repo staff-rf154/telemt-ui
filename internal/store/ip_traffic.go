@@ -34,48 +34,6 @@ type IPRecord struct {
 	LastSeen    time.Time
 }
 
-// UpsertIPHistory records/updates the latest IP row for a client.
-func (s *Store) UpsertIPHistory(ctx context.Context, rec IPRecord) error {
-	if rec.IP == "" {
-		return errors.New("store: empty ip")
-	}
-	now := time.Now().UTC()
-	if rec.FirstSeen.IsZero() {
-		rec.FirstSeen = now
-	}
-	if rec.LastSeen.IsZero() {
-		rec.LastSeen = now
-	}
-	return s.enqueue(ctx, prioLow, func(ctx context.Context, tx *sql.Tx) error {
-		var id int64
-		err := tx.QueryRowContext(ctx,
-			`SELECT id FROM ip_history WHERE client_id = ? AND ip = ? ORDER BY last_seen DESC, id DESC LIMIT 1`,
-			rec.ClientID, rec.IP).Scan(&id)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.ExecContext(ctx,
-				`INSERT INTO ip_history (client_id, ip, country_code, country_name, city, asn, operator, latitude, longitude, first_seen, last_seen)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				rec.ClientID, rec.IP, nullString(rec.CountryCode), nullString(rec.CountryName), nullString(rec.City), nullASN(rec.ASN),
-				nullString(rec.Operator), nullFloat64(rec.Latitude), nullFloat64(rec.Longitude),
-				rec.FirstSeen.Unix(), rec.LastSeen.Unix())
-			return err
-		case err != nil:
-			return err
-		default:
-			_, err = tx.ExecContext(ctx,
-				`UPDATE ip_history SET
-				   country_code = ?, country_name = ?, city = ?, asn = ?, operator = ?,
-				   latitude = ?, longitude = ?, last_seen = ?
-				 WHERE id = ?`,
-				nullString(rec.CountryCode), nullString(rec.CountryName), nullString(rec.City), nullASN(rec.ASN),
-				nullString(rec.Operator), nullFloat64(rec.Latitude), nullFloat64(rec.Longitude),
-				rec.LastSeen.Unix(), id)
-			return err
-		}
-	})
-}
-
 // InsertIPHistory inserts a new connection row for a client and returns its id.
 func (s *Store) InsertIPHistory(ctx context.Context, rec IPRecord) (int64, error) {
 	if rec.IP == "" {
@@ -151,27 +109,6 @@ func (s *Store) ListIPHistory(ctx context.Context, clientID string, limit, offse
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// GetIPGeo reads cached geolocation.
-func (s *Store) GetIPGeo(ctx context.Context, ip string) (GeoInfo, error) {
-	var (
-		g        GeoInfo
-		lat, lon sql.NullFloat64
-	)
-	err := s.reader.QueryRowContext(ctx,
-		`SELECT COALESCE(country_code, ''), COALESCE(country_name, ''), COALESCE(city, ''), COALESCE(asn, 0), COALESCE(operator, ''), latitude, longitude
-		 FROM ip_geo WHERE ip = ?`, ip).
-		Scan(&g.CountryCode, &g.CountryName, &g.City, &g.ASN, &g.Operator, &lat, &lon)
-	if errors.Is(err, sql.ErrNoRows) {
-		return GeoInfo{}, ErrNotFound
-	}
-	if err != nil {
-		return GeoInfo{}, err
-	}
-	g.Latitude = nullFloat64Ptr(lat)
-	g.Longitude = nullFloat64Ptr(lon)
-	return g, nil
 }
 
 // UpsertIPGeo caches geolocation.

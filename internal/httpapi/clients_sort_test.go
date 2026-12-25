@@ -87,7 +87,7 @@ func TestHandleListClientsSortSQL(t *testing.T) {
 		}
 		for i := 0; i < s.ips; i++ {
 			ip := s.name + "-" + string(rune('a'+i))
-			if err := srv.store.UpsertIPHistory(ctx, store.IPRecord{ClientID: c.ID, IP: ip, LastSeen: now.Add(-s.age)}); err != nil {
+			if _, err := srv.store.InsertIPHistory(ctx, store.IPRecord{ClientID: c.ID, IP: ip, LastSeen: now.Add(-s.age)}); err != nil {
 				t.Fatalf("ip %s: %v", s.name, err)
 			}
 		}

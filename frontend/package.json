@@ -1,7 +1,7 @@
 {
   "name": "telemt-ui-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -21,7 +21,6 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/leaflet": "^1.9.23",

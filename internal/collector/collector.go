@@ -18,14 +18,6 @@ import (
 	"github.com/staff-rf154/telemt-ui/internal/telemtclient"
 )
 
-// Status is the collector state for the UI.
-type Status struct {
-	Running       bool       `json:"running"`
-	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
-	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
-}
-
 // Collector polls the telemt API.
 type Collector struct {
 	store   *store.Store
@@ -35,16 +27,10 @@ type Collector struct {
 	log     *log.Logger
 	every   time.Duration
 
-	mu        sync.RWMutex
-	lastOK    time.Time
-	lastErrAt time.Time
-	lastErr   string
-
 	sessionsMu sync.Mutex
 	activeRows map[string]int64
 
-	started atomic.Bool
-	busy    atomic.Bool
+	busy atomic.Bool
 }
 
 // New creates a collector.
@@ -89,8 +75,6 @@ func (c *Collector) recordIPConnection(ctx context.Context, clientID, ip string,
 
 // Start runs the collector and cleanup loops until ctx is cancelled.
 func (c *Collector) Start(ctx context.Context) {
-	c.started.Store(true)
-	defer c.started.Store(false)
 	go c.cleanupLoop(ctx)
 	ticker := time.NewTicker(c.every)
 	defer ticker.Stop()
@@ -122,22 +106,6 @@ func (c *Collector) cleanupLoop(ctx context.Context) {
 	}
 }
 
-// Status returns the current collector state.
-func (c *Collector) Status() Status {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	s := Status{Running: c.started.Load(), LastError: c.lastErr}
-	if !c.lastOK.IsZero() {
-		t := c.lastOK
-		s.LastSuccessAt = &t
-	}
-	if !c.lastErrAt.IsZero() {
-		t := c.lastErrAt
-		s.LastErrorAt = &t
-	}
-	return s
-}
-
 // RunOnce performs one collection cycle.
 func (c *Collector) RunOnce(ctx context.Context) error {
 	if !c.busy.CompareAndSwap(false, true) {
@@ -149,21 +117,14 @@ func (c *Collector) RunOnce(ctx context.Context) error {
 		return nil
 	}
 	err := c.collect(ctx)
-	c.mu.Lock()
+	now := time.Now().UTC()
 	if err != nil {
-		c.lastErrAt = time.Now().UTC()
-		c.lastErr = err.Error()
 		_ = c.store.SetSetting(ctx, "collector.last_error", err.Error(), "string", "collector")
-	} else {
-		c.lastOK = time.Now().UTC()
-		c.lastErr = ""
-		_ = c.store.SetSetting(ctx, "collector.last_success_at", c.lastOK.Format(time.RFC3339), "string", "collector")
-		_ = c.store.SetSetting(ctx, "collector.last_error", "", "string", "collector")
-		c.metrics.CollectorLastSuccess.Set(float64(c.lastOK.Unix()))
-	}
-	c.mu.Unlock()
-	if err != nil {
 		c.metrics.CollectorErrors.Inc()
+	} else {
+		_ = c.store.SetSetting(ctx, "collector.last_success_at", now.Format(time.RFC3339), "string", "collector")
+		_ = c.store.SetSetting(ctx, "collector.last_error", "", "string", "collector")
+		c.metrics.CollectorLastSuccess.Set(float64(now.Unix()))
 	}
 	return err
 }

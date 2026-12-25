@@ -332,15 +332,6 @@ func (s *Store) AppendAudit(ctx context.Context, ev AuditEvent) error {
 	})
 }
 
-// CountAudit returns the number of audit records.
-func (s *Store) CountAudit(ctx context.Context) (int64, error) {
-	var n int64
-	if err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events`).Scan(&n); err != nil {
-		return 0, err
-	}
-	return n, nil
-}
-
 // SetSetting upserts a key/value setting (high priority).
 func (s *Store) SetSetting(ctx context.Context, key, value, valueType, updatedBy string) error {
 	if key == "" {

@@ -44,8 +44,8 @@ services:
       context: ..
       dockerfile: Dockerfile
       args:
-        VERSION: ${TELEMT_UI_VERSION:-dev}
-    image: telemt-ui/telemt-ui:${TELEMT_UI_VERSION:-dev}
+        VERSION: ${TELEMT_UI_VERSION:-1.0.0}
+    image: telemt-ui/telemt-ui:${TELEMT_UI_VERSION:-1.0.0}
     container_name: telemt-ui
     restart: unless-stopped
     user: "${TELEMT_UI_UID:-65532}:${TELEMT_UI_GID:-65532}"
@@ -68,7 +68,6 @@ services:
       - TELEMT_UI_DB_PATH=/var/lib/telemt-ui/telemt-ui.db
       - TELEMT_UI_BACKUP_DIR=/var/lib/telemt-ui/backups
       - TELEMT_UI_LISTEN=:${TELEMT_UI_CONTAINER_PORT:-8080}
-      - TELEMT_CONFIG_PATH=/etc/telemt/telemt.toml
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
     read_only: true

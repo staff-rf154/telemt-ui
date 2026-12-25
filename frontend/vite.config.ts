@@ -34,7 +34,7 @@ export default defineConfig({
     setupFiles: './src/test/setup.ts',
     server: {
       deps: {
-        inline: ['@gravity-ui/uikit', '@gravity-ui/icons', '@gravity-ui/navigation'],
+        inline: ['@gravity-ui/uikit', '@gravity-ui/icons'],
       },
     },
   },

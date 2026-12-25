@@ -93,30 +93,21 @@ func healthcheck() error {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	schemes := []string{"https"}
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // self-signed health probe
 		},
 	}
-	addr := net.JoinHostPort(host, port)
-	var lastErr error
-	for _, scheme := range schemes {
-		resp, err := client.Get(fmt.Sprintf("%s://%s/healthz", scheme, addr))
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		status := resp.StatusCode
-		resp.Body.Close()
-		if status != http.StatusOK {
-			lastErr = fmt.Errorf("unexpected status %s", resp.Status)
-			continue
-		}
-		return nil
+	resp, err := client.Get(fmt.Sprintf("https://%s/healthz", net.JoinHostPort(host, port)))
+	if err != nil {
+		return err
 	}
-	return lastErr
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %s", resp.Status)
+	}
+	return nil
 }
 
 func serve(logger *log.Logger) error {

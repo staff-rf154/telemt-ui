@@ -27,6 +27,12 @@ func openTest(t *testing.T, opts Options) *Store {
 	return s
 }
 
+func countAudit(ctx context.Context, s *Store) (int64, error) {
+	var n int64
+	err := s.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events`).Scan(&n)
+	return n, err
+}
+
 func TestCreateAndGetUser(t *testing.T) {
 	s := openTest(t, Options{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -156,7 +162,7 @@ func TestStressAppendAuditAndReads(t *testing.T) {
 				case <-stop:
 					return
 				default:
-					_, _ = s.CountAudit(ctx)
+					_, _ = countAudit(ctx, s)
 					time.Sleep(time.Millisecond)
 				}
 			}
@@ -171,7 +177,7 @@ func TestStressAppendAuditAndReads(t *testing.T) {
 		t.Errorf("append audit: %v", err)
 	}
 
-	count, err := s.CountAudit(ctx)
+	count, err := countAudit(ctx, s)
 	if err != nil {
 		t.Fatalf("count audit: %v", err)
 	}
@@ -225,7 +231,7 @@ func TestGracefulShutdownDrains(t *testing.T) {
 		defer cc()
 		_ = s2.Close(c)
 	}()
-	count, err := s2.CountAudit(ctx)
+	count, err := countAudit(ctx, s2)
 	if err != nil {
 		t.Fatalf("count after reopen: %v", err)
 	}

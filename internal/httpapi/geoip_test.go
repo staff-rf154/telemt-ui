@@ -50,7 +50,6 @@ func TestHandleGetGeoIPStatus(t *testing.T) {
 	defer closeStore()
 	srv.cfg = &config.Config{GeoIPDir: t.TempDir()}
 	srv.geo = geo.New(geo.Paths{}, nil)
-	defer srv.geo.Close()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/settings/geoip", nil)
 	req = req.WithContext(context.WithValue(req.Context(), ctxUser, store.User{Role: "viewer"}))
@@ -74,7 +73,6 @@ func TestHandleUploadGeoIPRejectsInvalidInputs(t *testing.T) {
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
 	srv.geo = geo.New(geo.Paths{}, nil)
-	defer srv.geo.Close()
 
 	cases := []struct {
 		name string
@@ -124,7 +122,6 @@ func TestHandleUploadGeoIPAppliesAndEnriches(t *testing.T) {
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
 	srv.geo = geo.New(geo.Paths{}, nil)
-	defer srv.geo.Close()
 
 	ctx := context.Background()
 	client, err := srv.store.CreateClient(ctx, store.Client{Username: "alice", Enabled: true})
@@ -132,10 +129,10 @@ func TestHandleUploadGeoIPAppliesAndEnriches(t *testing.T) {
 		t.Fatalf("create client: %v", err)
 	}
 	now := time.Now().UTC()
-	if err := srv.store.UpsertIPHistory(ctx, store.IPRecord{
+	if _, err := srv.store.InsertIPHistory(ctx, store.IPRecord{
 		ClientID: client.ID, IP: "203.0.113.10", FirstSeen: now, LastSeen: now,
 	}); err != nil {
-		t.Fatalf("upsert history: %v", err)
+		t.Fatalf("insert history: %v", err)
 	}
 
 	for _, tc := range []struct {
@@ -240,7 +237,6 @@ func TestHandleGetGeoIPStatusReportsSourceAndUpdater(t *testing.T) {
 	srv.cfg = &config.Config{GeoIPDir: dir, GeoIPBundledDir: bundled}
 	paths := geo.ResolvePaths(dir, "", "", bundled)
 	srv.geo = geo.New(paths, nil)
-	defer srv.geo.Close()
 	srv.geoUpdater = geo.NewUpdater("https://example.invalid/geolite", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/settings/geoip", nil)
@@ -281,7 +277,6 @@ func TestHandleSetGeoIPUpdate(t *testing.T) {
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
 	srv.geo = geo.New(geo.Paths{}, nil)
-	defer srv.geo.Close()
 	srv.geoUpdater = geo.NewUpdater("https://old.example/latest", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
 
 	rec := httptest.NewRecorder()
@@ -350,7 +345,6 @@ func TestHandleSetGeoIPUpdateRejectsInvalid(t *testing.T) {
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
 	srv.geo = geo.New(geo.Paths{}, nil)
-	defer srv.geo.Close()
 	srv.geoUpdater = geo.NewUpdater("https://old.example/latest", "", geo.AutoDir(dir), 24*time.Hour, nil, nil)
 
 	cases := []struct {
@@ -394,7 +388,6 @@ func TestHandleCheckGeoIP(t *testing.T) {
 	dir := t.TempDir()
 	srv.cfg = &config.Config{GeoIPDir: dir}
 	srv.geo = geo.New(geo.Paths{}, nil)
-	defer srv.geo.Close()
 
 	cityV4, err := os.ReadFile(filepath.Join("..", "geo", "testdata", "city-v4.mmdb"))
 	if err != nil {

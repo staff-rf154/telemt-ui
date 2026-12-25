@@ -334,16 +334,6 @@ func openDB(path, label string, logf func(string, ...any)) *maxminddb.Reader {
 	return db
 }
 
-// Available reports whether at least one database is loaded.
-func (r *Resolver) Available() bool {
-	if r == nil {
-		return false
-	}
-	r.dbMu.RLock()
-	defer r.dbMu.RUnlock()
-	return r.city != nil || r.cityV4 != nil || r.cityV6 != nil || r.asn != nil
-}
-
 // Status returns details about the currently configured databases.
 func (r *Resolver) Status() Status {
 	if r == nil {
@@ -400,20 +390,6 @@ func dbStatus(path string, db *maxminddb.Reader) DBStatus {
 		out.DatabaseType = db.Metadata.DatabaseType
 	}
 	return out
-}
-
-// Close closes the databases.
-func (r *Resolver) Close() error {
-	if r == nil {
-		return nil
-	}
-	r.dbMu.Lock()
-	old := []*maxminddb.Reader{r.city, r.cityV4, r.cityV6, r.asn}
-	r.city, r.cityV4, r.cityV6, r.asn = nil, nil, nil, nil
-	r.buildTime = time.Time{}
-	r.clearCacheLocked()
-	r.dbMu.Unlock()
-	return closeReaders(old...)
 }
 
 // Lookup resolves an IP. Private/loopback addresses are marked local.

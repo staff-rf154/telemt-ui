@@ -18,11 +18,8 @@ import (
 	"github.com/staff-rf154/telemt-ui/internal/telemtclient"
 )
 
-func TestStatusReflectsStartedLoop(t *testing.T) {
+func TestStartStopsOnContextCancel(t *testing.T) {
 	c := New(nil, nil, nil, nil, log.New(io.Discard, "", 0), time.Hour)
-	if c.Status().Running {
-		t.Fatal("collector is running before Start")
-	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -31,16 +28,12 @@ func TestStatusReflectsStartedLoop(t *testing.T) {
 		close(done)
 	}()
 
-	waitFor(t, func() bool { return c.Status().Running })
 	cancel()
 
 	select {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("collector did not stop after context cancel")
-	}
-	if c.Status().Running {
-		t.Fatal("collector still reports running after stop")
 	}
 }
 

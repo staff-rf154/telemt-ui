@@ -22,7 +22,6 @@ type Config struct {
 	TrustedProxies []string
 
 	CollectInterval time.Duration
-	Retention       time.Duration
 	SessionTTL      time.Duration
 	BackupDir       string
 	DockerSocket    string
@@ -37,11 +36,9 @@ type Config struct {
 	GeoIPUpdateURL         string
 	GeoIPUpdateFallbackURL string
 	GeoIPUpdateInterval    time.Duration
-	LogLevel               string
 
 	TelemtAPIURL        string
 	TelemtAPIToken      string
-	TelemtConfigPath    string
 	TelemtContainerName string
 	TelemtRestartMode   string
 
@@ -65,7 +62,6 @@ func Load() (*Config, error) {
 		AllowedCIDRs:           envList("TELEMT_UI_ALLOWED_CIDRS", "TGADMIN_ALLOWED_CIDRS", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"),
 		TrustedProxies:         envList("TELEMT_UI_TRUSTED_PROXIES", "TGADMIN_TRUSTED_PROXIES", ""),
 		CollectInterval:        envDuration("TELEMT_UI_COLLECT_INTERVAL", "TGADMIN_COLLECT_INTERVAL", time.Minute),
-		Retention:              envDuration("TELEMT_UI_RETENTION", "TGADMIN_RETENTION", 720*time.Hour),
 		SessionTTL:             envDuration("TELEMT_UI_SESSION_TTL", "TGADMIN_SESSION_TTL", 7*24*time.Hour),
 		BackupDir:              env("TELEMT_UI_BACKUP_DIR", "TGADMIN_BACKUP_DIR", "./data/backups"),
 		DockerSocket:           env("TELEMT_UI_DOCKER_SOCKET", "TGADMIN_DOCKER_SOCKET", "/var/run/docker.sock"),
@@ -78,10 +74,8 @@ func Load() (*Config, error) {
 		GeoIPUpdateURL:         env("TELEMT_UI_GEOIP_UPDATE_URL", "TGADMIN_GEOIP_UPDATE_URL", "https://github.com/sapics/ip-location-db/releases/download/latest"),
 		GeoIPUpdateFallbackURL: env("TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL", "TGADMIN_GEOIP_UPDATE_FALLBACK_URL", ""),
 		GeoIPUpdateInterval:    envDuration("TELEMT_UI_GEOIP_UPDATE_INTERVAL", "TGADMIN_GEOIP_UPDATE_INTERVAL", 24*time.Hour),
-		LogLevel:               env("TELEMT_UI_LOG_LEVEL", "TGADMIN_LOG_LEVEL", "info"),
 		TelemtAPIURL:           env("TELEMT_API_URL", "", "http://telemt:9091"),
 		TelemtAPIToken:         env("TELEMT_API_TOKEN", "", ""),
-		TelemtConfigPath:       env("TELEMT_CONFIG_PATH", "", "/etc/telemt/telemt.toml"),
 		TelemtContainerName:    env("TELEMT_CONTAINER_NAME", "", "telemt"),
 		TelemtRestartMode:      env("TELEMT_RESTART_MODE", "", "docker"),
 		PublicHost:             env("TELEMT_PUBLIC_HOST", "", ""),
@@ -101,9 +95,6 @@ func Load() (*Config, error) {
 	}
 	if c.CollectInterval <= 0 {
 		return nil, fmt.Errorf("TELEMT_UI_COLLECT_INTERVAL must be positive")
-	}
-	if c.Retention <= 0 {
-		return nil, fmt.Errorf("TELEMT_UI_RETENTION must be positive")
 	}
 	if c.SessionTTL <= 0 {
 		return nil, fmt.Errorf("TELEMT_UI_SESSION_TTL must be positive")

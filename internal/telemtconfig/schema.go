@@ -8,18 +8,6 @@ import "encoding/json"
 // ParamType is a UI field type.
 type ParamType string
 
-const (
-	TypeBool     ParamType = "bool"
-	TypeInt      ParamType = "int"
-	TypeFloat    ParamType = "float"
-	TypeString   ParamType = "string"
-	TypeEnum     ParamType = "enum"
-	TypeArray    ParamType = "array"
-	TypeMap      ParamType = "map"
-	TypeDuration ParamType = "duration"
-	TypePath     ParamType = "path"
-)
-
 // Param describes one telemt.toml key.
 type Param struct {
 	Key             string

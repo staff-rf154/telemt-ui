@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 )
@@ -17,11 +18,11 @@ func TestRefreshIPGeoUpdatesHistoryAndCache(t *testing.T) {
 	}
 	first := time.Unix(1_700_000_000, 0).UTC()
 	last := first.Add(time.Hour)
-	if err := s.UpsertIPHistory(ctx, IPRecord{
+	if _, err := s.InsertIPHistory(ctx, IPRecord{
 		ClientID: client.ID, IP: "203.0.113.10", CountryCode: "DE", CountryName: "Германия",
 		ASN: 64500, Operator: "Old", FirstSeen: first, LastSeen: last,
 	}); err != nil {
-		t.Fatalf("upsert: %v", err)
+		t.Fatalf("insert: %v", err)
 	}
 	lat, lon := 55.7, 37.6
 	n, err := s.RefreshIPGeo(ctx, func(ip string) GeoInfo {
@@ -53,10 +54,19 @@ func TestRefreshIPGeoUpdatesHistoryAndCache(t *testing.T) {
 	if !got.FirstSeen.Equal(first) || !got.LastSeen.Equal(last) {
 		t.Fatalf("timestamps changed: first=%v last=%v", got.FirstSeen, got.LastSeen)
 	}
-	geo, err := s.GetIPGeo(ctx, "203.0.113.10")
-	if err != nil {
+	var (
+		geo      GeoInfo
+		latValue sql.NullFloat64
+		lonValue sql.NullFloat64
+	)
+	if err := s.reader.QueryRowContext(ctx,
+		`SELECT COALESCE(country_code, ''), COALESCE(country_name, ''), COALESCE(city, ''), COALESCE(asn, 0), COALESCE(operator, ''), latitude, longitude
+		 FROM ip_geo WHERE ip = ?`, "203.0.113.10").
+		Scan(&geo.CountryCode, &geo.CountryName, &geo.City, &geo.ASN, &geo.Operator, &latValue, &lonValue); err != nil {
 		t.Fatalf("get ip geo: %v", err)
 	}
+	geo.Latitude = nullFloat64Ptr(latValue)
+	geo.Longitude = nullFloat64Ptr(lonValue)
 	if geo.CountryCode != "RU" || geo.City != "Москва" || geo.ASN != 64501 || geo.Latitude == nil || *geo.Latitude != lat {
 		t.Fatalf("ip_geo not updated: %+v", geo)
 	}

@@ -73,8 +73,8 @@ func TestHandleClientIPsMarksActiveIPs(t *testing.T) {
 		t.Fatalf("create client: %v", err)
 	}
 	for _, ip := range []string{"203.0.113.10", "203.0.113.11"} {
-		if err := srv.store.UpsertIPHistory(ctx, store.IPRecord{ClientID: client.ID, IP: ip}); err != nil {
-			t.Fatalf("upsert ip %s: %v", ip, err)
+		if _, err := srv.store.InsertIPHistory(ctx, store.IPRecord{ClientID: client.ID, IP: ip}); err != nil {
+			t.Fatalf("insert ip %s: %v", ip, err)
 		}
 	}
 

@@ -8,7 +8,7 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM golang:1.26-alpine AS build
-ARG VERSION=dev
+ARG VERSION=1.0.0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
