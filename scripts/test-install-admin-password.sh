@@ -26,6 +26,7 @@ case " $* " in
   *" compose version "*) echo "Docker Compose version v2.0.0-fake" ;;
   *" user list "*) cat "$state/users" 2>/dev/null || true ;;
   *" user add "*) cat >"$state/admin_password" ;;
+  *" inspect "*) echo healthy ;;
   *" healthcheck "*) exit 0 ;;
   *" up "*) exit 0 ;;
   *) exit 0 ;;

@@ -24,7 +24,9 @@ cd telemt-ui
    готовый TLS-сертификат ищет в `./ssl` (`fullchain.pem`+`privkey.pem`,
    `cert.pem`+`privkey.pem` или `cert.pem`+`key.pem`) и копирует его
    в `deploy/data/tls/custom-*.pem`, а при отсутствии пары генерирует
-   самоподписанный в `deploy/data/tls/`; панель всегда работает только по HTTPS;
+   самоподписанный в `deploy/data/tls/`; режим можно явно задать
+   `TELEMT_UI_TLS_MODE=selfsigned|custom` (`custom` без пары — ошибка);
+   панель всегда работает только по HTTPS;
 3. генерирует секреты и создаёт `deploy/.env` и `deploy/telemt/telemt.toml`;
 4. запускает контейнеры `telemt` и `telemt-ui`;
 5. создаёт администратора и сохраняет пароль в `deploy/.env`
@@ -48,7 +50,10 @@ TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
 `TELEMT_UI_BASE_URL`, `TELEMT_PUBLIC_HOST`,
 `TELEMT_PUBLIC_PORT`, `TELEMT_API_URL`, `TELEMT_UI_ALLOWED_CIDRS`,
 `TELEMT_UI_TLS_MODE`, `TELEMT_UI_TLS_CERT_SRC`, `TELEMT_UI_TLS_KEY_SRC`,
-`TELEMT_UI_TLS_DIR`, `TELEMT_UI_ADMIN_PASSWORD`.
+`TELEMT_UI_TLS_DIR` (внутри `/var/lib/telemt-ui`, по умолчанию
+`/var/lib/telemt-ui/tls`), `TELEMT_UI_ADMIN_PASSWORD`.
+Переданные снаружи переменные окружения важнее значений из существующего
+`deploy/.env`; при перезаписи `.env` поддерживаемые переменные сохраняются.
 
 Флаги установщика:
 
@@ -58,10 +63,12 @@ TELEMT_UI_ADMIN_PASSWORD='change-me-please' \
   (секреты и рабочие ключи сохраняются);
 - `--help` — справка.
 
-Повторный запуск не перезаписывает секреты и `telemt.toml` без `--force`.
-Рабочие ключи (`server.api.auth_header` и `[access.users].default`) берутся
-из существующего `telemt.toml`, а `TELEMT_UI_SECRET_KEY`/`TELEMT_UI_TOTP_KEY`
-не перегенерируются, чтобы не сломать сессии, 2FA и доступ к Control API.
+Повторный запуск не перегенерирует `telemt.toml` из шаблона без `--force`,
+но обновляет в нём `public_host`, `public_port` и `tls_domain` под текущие
+ответы/env. Рабочие ключи (`server.api.auth_header` и `[access.users].default`)
+берутся из существующего `telemt.toml`, а
+`TELEMT_UI_SECRET_KEY`/`TELEMT_UI_TOTP_KEY` не перегенерируются, чтобы не
+сломать сессии, 2FA и доступ к Control API.
 
 Ручной запуск и обновление контейнеров:
 

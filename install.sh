@@ -44,6 +44,145 @@ EOF
 log() { printf '[install] %s\n' "$*"; }
 die() { printf '[install] ошибка: %s\n' "$*" >&2; exit 1; }
 
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+is_ipv4() {
+  local ip="$1" o
+  [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  for o in "${BASH_REMATCH[@]:1}"; do
+    [ "$((10#$o))" -le 255 ] || return 1
+  done
+  return 0
+}
+
+is_ipv6() {
+  local h="$1" left right
+  [[ "$h" == *:* ]] || return 1
+  [[ "$h" =~ ^[0-9A-Fa-f:.]+$ ]] || return 1
+  case "$h" in *:::* ) return 1 ;; esac
+  if [[ "$h" == *::* ]]; then
+    left="${h%%::*}"
+    right="${h#*::}"
+    case "$right" in *::*) return 1 ;; esac
+    [ -z "$left" ] || [[ "$left" =~ ^[0-9A-Fa-f]+(:[0-9A-Fa-f]+)*$ ]] || return 1
+    [ -z "$right" ] || [[ "$right" =~ ^[0-9A-Fa-f]+(:[0-9A-Fa-f]+)*$ ]] || return 1
+    return 0
+  fi
+  [[ "$h" =~ ^[0-9A-Fa-f]+(:[0-9A-Fa-f]+)+$ ]]
+}
+
+valid_hostname() {
+  local h="$1"
+  [ -n "$h" ] && [ "${#h}" -le 253 ] || return 1
+  [[ "$h" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]
+}
+
+valid_host() {
+  local h="$1" bare
+  [ -n "$h" ] || return 1
+  if is_ipv4 "$h" || is_ipv6 "$h"; then
+    return 0
+  fi
+  case "$h" in
+    \[*\])
+      bare="${h#[}"
+      bare="${bare%]}"
+      is_ipv6 "$bare"
+      return
+      ;;
+  esac
+  valid_hostname "$h"
+}
+
+valid_domain() {
+  valid_hostname "$1"
+}
+
+valid_cidr() {
+  local item="$1" addr prefix
+  case "$item" in
+    */*) ;;
+    *) return 1 ;;
+  esac
+  addr="${item%/*}"
+  prefix="${item##*/}"
+  case "$prefix" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  if is_ipv4 "$addr"; then
+    [ "$((10#$prefix))" -le 32 ]
+    return
+  fi
+  if is_ipv6 "$addr"; then
+    [ "$((10#$prefix))" -le 128 ]
+    return
+  fi
+  return 1
+}
+
+validate_cidr_list() {
+  local name="$1" raw="$2" item
+  [ -n "$raw" ] || return 0
+  local IFS=','
+  for item in $raw; do
+    item="$(trim "$item")"
+    [ -n "$item" ] || continue
+    valid_cidr "$item" || die "$name: некорректный CIDR «$item»"
+  done
+}
+
+src_pair_valid() {
+  [ -n "${TLS_SRC_CERT:-}" ] && [ -n "${TLS_SRC_KEY:-}" ] &&
+    [ -f "$TLS_SRC_CERT" ] && [ -r "$TLS_SRC_CERT" ] && [ -s "$TLS_SRC_CERT" ] &&
+    [ -f "$TLS_SRC_KEY" ] && [ -r "$TLS_SRC_KEY" ] && [ -s "$TLS_SRC_KEY" ]
+}
+
+find_ssl_pair() {
+  local pair cand_cert cand_key
+  for pair in \
+    "$ROOT_DIR/ssl/fullchain.pem:$ROOT_DIR/ssl/privkey.pem" \
+    "$ROOT_DIR/ssl/cert.pem:$ROOT_DIR/ssl/privkey.pem" \
+    "$ROOT_DIR/ssl/cert.pem:$ROOT_DIR/ssl/key.pem"; do
+    cand_cert="${pair%%:*}"
+    cand_key="${pair#*:}"
+    if [ -f "$cand_cert" ] && [ -r "$cand_cert" ] && [ -s "$cand_cert" ] &&
+       [ -f "$cand_key" ] && [ -r "$cand_key" ] && [ -s "$cand_key" ]; then
+      TLS_SRC_CERT="$cand_cert"
+      TLS_SRC_KEY="$cand_key"
+      return 0
+    fi
+  done
+  return 1
+}
+
+load_env_defaults() {
+  [ -f "$ENV_FILE" ] || return 0
+  local -A __install_saved=()
+  local __install_key
+  while IFS= read -r __install_key; do
+    case "$__install_key" in
+      TELEMT_*|TGADMIN_*|DOCKER_GID)
+        __install_saved["$__install_key"]="${!__install_key}"
+        ;;
+    esac
+  done < <(compgen -e)
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+  if [ "${#__install_saved[@]}" -gt 0 ]; then
+    for __install_key in "${!__install_saved[@]}"; do
+      printf -v "$__install_key" '%s' "${__install_saved[$__install_key]}"
+      export "${__install_key?}"
+    done
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --non-interactive) NON_INTERACTIVE=1 ;;
@@ -67,12 +206,12 @@ if [ -f "$ENV_FILE" ] && grep -q '^TGADMIN_' "$ENV_FILE"; then
   log "Ключи TGADMIN_* в $ENV_FILE переименованы в TELEMT_UI_*"
 fi
 
-if [ -f "$ENV_FILE" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-  set +a
+if [ -n "${TELEMT_UI_TLS_MODE:-}" ]; then
+  TLS_MODE_FROM_ENV=1
+else
+  TLS_MODE_FROM_ENV=0
 fi
+load_env_defaults
 
 current() {
   local key="$1" legacy value
@@ -103,7 +242,15 @@ toml_section_value() {
   local file="$1" section="$2" key="$3"
   [ -f "$file" ] || return 0
   awk -v section="$section" -v key="$key" '
-    /^[ \t]*\[/ { in_section = ($0 == section); next }
+    { sub(/\r$/, "", $0) }
+    /^[ \t]*\[/ {
+      hdr = $0
+      sub(/[ \t]*#.*$/, "", hdr)
+      sub(/^[ \t]+/, "", hdr)
+      sub(/[ \t]+$/, "", hdr)
+      in_section = (hdr == section)
+      next
+    }
     in_section && $0 ~ ("^[ \t]*" key "[ \t]*=") {
       v = $0
       sub(/^[^=]*=[ \t]*/, "", v)
@@ -181,50 +328,118 @@ DEFAULT_UI_PORT="$(current TELEMT_UI_PORT)"
 [ -n "$DEFAULT_UI_PORT" ] || DEFAULT_UI_PORT="$CONTAINER_PORT"
 UI_PORT="$(ask TELEMT_UI_PORT 'Порт UI на хосте (публикация)' "$DEFAULT_UI_PORT")"
 TELEMT_UI_BASE_URL="$(ask TELEMT_UI_BASE_URL 'Внешний адрес UI' "https://localhost:$UI_PORT")"
-TELEMT_UI_BASE_URL="${TELEMT_UI_BASE_URL%/}"
-case "$TELEMT_UI_BASE_URL" in
-  https://*) ;;
-  http://*) TELEMT_UI_BASE_URL="https://${TELEMT_UI_BASE_URL#http://}" ;;
-  *) TELEMT_UI_BASE_URL="https://${TELEMT_UI_BASE_URL#//}" ;;
+TELEMT_UI_BASE_URL="$(trim "$TELEMT_UI_BASE_URL")"
+base_rest=""
+if [[ "$TELEMT_UI_BASE_URL" == *://* ]]; then
+  base_scheme="${TELEMT_UI_BASE_URL%%://*}"
+  base_scheme="${base_scheme,,}"
+  if [ "$base_scheme" = "http" ] || [ "$base_scheme" = "https" ]; then
+    base_rest="${TELEMT_UI_BASE_URL#*://}"
+  fi
+else
+  base_rest="${TELEMT_UI_BASE_URL#//}"
+fi
+base_host="${base_rest%%/*}"
+base_path="${base_rest#"$base_host"}"
+while [ "${base_path%/}" != "$base_path" ]; do
+  base_path="${base_path%/}"
+done
+case "$base_host" in
+  ''|:*|*[[:space:]]*) base_host="" ;;
 esac
-base_host="${TELEMT_UI_BASE_URL#https://}"
-base_host="${base_host%%/*}"
-if [ -z "$base_host" ] || [ "${base_host#:}" != "$base_host" ]; then
+if [ -z "$base_host" ]; then
+  if [ -n "$TELEMT_UI_BASE_URL" ]; then
+    log "Некорректный TELEMT_UI_BASE_URL — используется https://localhost:$UI_PORT"
+  fi
   TELEMT_UI_BASE_URL="https://localhost:$UI_PORT"
+else
+  TELEMT_UI_BASE_URL="https://${base_host}${base_path}"
 fi
 LINK_HOST="$(ask TELEMT_PUBLIC_HOST 'Адрес для ссылок (домен или IP)' "$(detect_host)")"
 LINK_PORT="$(ask TELEMT_PUBLIC_PORT 'Порт для ссылок' '443')"
 TELEMT_API_URL="$(ask TELEMT_API_URL 'Адрес Control API telemt' 'http://telemt:9091')"
 TELEMT_UI_ALLOWED_CIDRS="$(ask TELEMT_UI_ALLOWED_CIDRS 'Разрешённые сети для UI' '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')"
+TRUSTED_PROXIES="$(current TELEMT_UI_TRUSTED_PROXIES)"
 # Панель всегда работает только по HTTPS. Готовая пара ищется в ./ssl
 # (или в TELEMT_UI_TLS_CERT_SRC/KEY_SRC), иначе генерируется самоподписанная.
 TLS_SRC_CERT="$(current TELEMT_UI_TLS_CERT_SRC)"
 TLS_SRC_KEY="$(current TELEMT_UI_TLS_KEY_SRC)"
-if [ ! -f "$TLS_SRC_CERT" ] || [ ! -r "$TLS_SRC_CERT" ] || [ ! -s "$TLS_SRC_CERT" ] ||
-   [ ! -f "$TLS_SRC_KEY" ] || [ ! -r "$TLS_SRC_KEY" ] || [ ! -s "$TLS_SRC_KEY" ]; then
-  TLS_SRC_CERT=""
-  TLS_SRC_KEY=""
-  for pair in \
-    "$ROOT_DIR/ssl/fullchain.pem:$ROOT_DIR/ssl/privkey.pem" \
-    "$ROOT_DIR/ssl/cert.pem:$ROOT_DIR/ssl/privkey.pem" \
-    "$ROOT_DIR/ssl/cert.pem:$ROOT_DIR/ssl/key.pem"; do
-    cand_cert="${pair%%:*}"
-    cand_key="${pair#*:}"
-    if [ -f "$cand_cert" ] && [ -r "$cand_cert" ] && [ -s "$cand_cert" ] &&
-       [ -f "$cand_key" ] && [ -r "$cand_key" ] && [ -s "$cand_key" ]; then
-      TLS_SRC_CERT="$cand_cert"
-      TLS_SRC_KEY="$cand_key"
-      break
+REQUESTED_TLS_MODE=""
+if [ "$TLS_MODE_FROM_ENV" -eq 1 ]; then
+  REQUESTED_TLS_MODE="$(trim "$(current TELEMT_UI_TLS_MODE)")"
+  REQUESTED_TLS_MODE="${REQUESTED_TLS_MODE,,}"
+  case "$REQUESTED_TLS_MODE" in
+    selfsigned|custom) ;;
+    *) die "TELEMT_UI_TLS_MODE должен быть selfsigned|custom" ;;
+  esac
+fi
+case "$REQUESTED_TLS_MODE" in
+  selfsigned)
+    TLS_MODE=selfsigned
+    TLS_SRC_CERT=""
+    TLS_SRC_KEY=""
+    ;;
+  custom)
+    if ! src_pair_valid; then
+      TLS_SRC_CERT=""
+      TLS_SRC_KEY=""
+      if ! find_ssl_pair; then
+        die "TELEMT_UI_TLS_MODE=custom: не найдена пара сертификат/ключ в TELEMT_UI_TLS_CERT_SRC/KEY_SRC или ./ssl"
+      fi
     fi
-  done
-fi
-if [ -n "$TLS_SRC_CERT" ] && [ -n "$TLS_SRC_KEY" ]; then
-  TLS_MODE=custom
-  log "Сертификат и ключ найдены: $TLS_SRC_CERT, $TLS_SRC_KEY"
-else
-  TLS_MODE=selfsigned
-fi
+    TLS_MODE=custom
+    log "Сертификат и ключ найдены: $TLS_SRC_CERT, $TLS_SRC_KEY"
+    ;;
+  *)
+    if [ -n "$TLS_SRC_CERT" ] || [ -n "$TLS_SRC_KEY" ]; then
+      if ! src_pair_valid; then
+        log "Предупреждение: TELEMT_UI_TLS_CERT_SRC/KEY_SRC не читаются — ищу ./ssl или selfsigned"
+        TLS_SRC_CERT=""
+        TLS_SRC_KEY=""
+      fi
+    fi
+    if [ -n "$TLS_SRC_CERT" ] && [ -n "$TLS_SRC_KEY" ]; then
+      TLS_MODE=custom
+      log "Сертификат и ключ найдены: $TLS_SRC_CERT, $TLS_SRC_KEY"
+    elif find_ssl_pair; then
+      TLS_MODE=custom
+      log "Сертификат и ключ найдены: $TLS_SRC_CERT, $TLS_SRC_KEY"
+    else
+      TLS_MODE=selfsigned
+    fi
+    ;;
+esac
 TLS_DOMAIN="$(ask TELEMT_TLS_DOMAIN 'Домен маскировки Fake-TLS' 'petrovich.ru')"
+
+LINK_HOST="$(trim "$LINK_HOST")"
+if [[ "$LINK_HOST" == \[*\] ]]; then
+  LINK_HOST="${LINK_HOST#[}"
+  LINK_HOST="${LINK_HOST%]}"
+fi
+TLS_DOMAIN="$(trim "$TLS_DOMAIN")"
+TELEMT_API_URL="$(trim "$TELEMT_API_URL")"
+TELEMT_UI_ALLOWED_CIDRS="$(trim "$TELEMT_UI_ALLOWED_CIDRS")"
+TRUSTED_PROXIES="$(trim "$TRUSTED_PROXIES")"
+valid_host "$LINK_HOST" || die "TELEMT_PUBLIC_HOST должен быть корректным доменом или IP"
+valid_domain "$TLS_DOMAIN" || die "TELEMT_TLS_DOMAIN должен быть корректным доменом"
+case "$TELEMT_API_URL" in
+  http://?*|https://?*) ;;
+  *) die "TELEMT_API_URL должен начинаться с http:// или https://" ;;
+esac
+case "$TELEMT_API_URL" in
+  *[[:space:]]*) die "TELEMT_API_URL не должен содержать пробелы" ;;
+esac
+case "$TELEMT_API_URL" in
+  *'"'*) die "TELEMT_API_URL содержит недопустимые символы" ;;
+esac
+case "$TELEMT_API_URL" in
+  *"'"*) die "TELEMT_API_URL содержит недопустимые символы" ;;
+esac
+case "$TELEMT_API_URL" in
+  *"\\"*) die "TELEMT_API_URL содержит недопустимые символы" ;;
+esac
+validate_cidr_list TELEMT_UI_ALLOWED_CIDRS "$TELEMT_UI_ALLOWED_CIDRS"
+validate_cidr_list TELEMT_UI_TRUSTED_PROXIES "$TRUSTED_PROXIES"
 
 case "$LINK_PORT" in
   ''|*[!0-9]*) die "TELEMT_PUBLIC_PORT должен быть числом" ;;
@@ -290,40 +505,65 @@ TELEMT_UI_TLS_CERT=""
 TELEMT_UI_TLS_KEY=""
 src_cert=""
 src_key=""
-mkdir -p "$DEPLOY_DIR/data/tls"
+TLS_DIR_CONTAINER="$(trim "$(current TELEMT_UI_TLS_DIR)")"
+[ -n "$TLS_DIR_CONTAINER" ] || TLS_DIR_CONTAINER="/var/lib/telemt-ui/tls"
+while [ "${TLS_DIR_CONTAINER%/}" != "$TLS_DIR_CONTAINER" ] && [ "$TLS_DIR_CONTAINER" != "/" ]; do
+  TLS_DIR_CONTAINER="${TLS_DIR_CONTAINER%/}"
+done
+case "$TLS_DIR_CONTAINER" in
+  *[[:space:]]*) die "TELEMT_UI_TLS_DIR не должен содержать пробелы" ;;
+  /var/lib/telemt-ui/*) ;;
+  *) die "TELEMT_UI_TLS_DIR должен находиться внутри /var/lib/telemt-ui (монтируется ./data)" ;;
+esac
+case "/$TLS_DIR_CONTAINER/" in
+  */../*|*/./*) die "TELEMT_UI_TLS_DIR содержит недопустимый путь" ;;
+esac
+TLS_DIR_HOST="$DEPLOY_DIR/data/${TLS_DIR_CONTAINER#/var/lib/telemt-ui/}"
+mkdir -p "$TLS_DIR_HOST"
 case "$TLS_MODE" in
   selfsigned)
-    cert="$DEPLOY_DIR/data/tls/cert.pem"
-    key="$DEPLOY_DIR/data/tls/key.pem"
+    cert="$TLS_DIR_HOST/cert.pem"
+    key="$TLS_DIR_HOST/key.pem"
     if [ "$FORCE" -eq 1 ] || [ ! -s "$cert" ] || [ ! -s "$key" ]; then
-      log "Генерация самоподписанного сертификата в $DEPLOY_DIR/data/tls"
-      san="DNS:${LINK_HOST:-localhost}"
-      case "${LINK_HOST:-}" in
-        *[!0-9.]*) ;;
-        [0-9]*.[0-9]*.[0-9]*.[0-9]*) san="IP:${LINK_HOST}" ;;
-      esac
+      log "Генерация самоподписанного сертификата в $TLS_DIR_HOST"
+      host_for_san="$LINK_HOST"
+      san="DNS:$host_for_san"
+      if is_ipv4 "$host_for_san" || is_ipv6 "$host_for_san"; then
+        san="IP:$host_for_san"
+      fi
       openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 \
         -keyout "$key" -out "$cert" \
-        -subj "/CN=${LINK_HOST:-localhost}" \
-        -addext "subjectAltName=${san}" >/dev/null 2>&1
+        -subj "/CN=$host_for_san" \
+        -addext "subjectAltName=$san" >/dev/null 2>&1
       chmod 644 "$cert"
       chmod 600 "$key"
     fi
-    TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/cert.pem"
-    TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/key.pem"
+    TELEMT_UI_TLS_CERT="$TLS_DIR_CONTAINER/cert.pem"
+    TELEMT_UI_TLS_KEY="$TLS_DIR_CONTAINER/key.pem"
     ;;
   custom)
     src_cert="$TLS_SRC_CERT"
     src_key="$TLS_SRC_KEY"
-    copied_cert="$DEPLOY_DIR/data/tls/custom-cert.pem"
-    copied_key="$DEPLOY_DIR/data/tls/custom-key.pem"
-    log "Копирование сертификата в $DEPLOY_DIR/data/tls"
+    if ! openssl x509 -in "$src_cert" -noout >/dev/null 2>&1; then
+      die "не удалось прочитать PEM-сертификат: $src_cert"
+    fi
+    if ! openssl pkey -in "$src_key" -noout >/dev/null 2>&1; then
+      die "не удалось прочитать PEM-ключ: $src_key"
+    fi
+    cert_pub="$(openssl x509 -in "$src_cert" -noout -pubkey 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | openssl dgst -sha256 2>/dev/null || true)"
+    key_pub="$(openssl pkey -in "$src_key" -pubout -outform DER 2>/dev/null | openssl dgst -sha256 2>/dev/null || true)"
+    if [ -z "$cert_pub" ] || [ "$cert_pub" != "$key_pub" ]; then
+      die "сертификат и ключ не подходят друг другу"
+    fi
+    copied_cert="$TLS_DIR_HOST/custom-cert.pem"
+    copied_key="$TLS_DIR_HOST/custom-key.pem"
+    log "Копирование сертификата в $TLS_DIR_HOST"
     cp -f -- "$src_cert" "$copied_cert"
     cp -f -- "$src_key" "$copied_key"
     chmod 644 "$copied_cert"
     chmod 600 "$copied_key"
-    TELEMT_UI_TLS_CERT="/var/lib/telemt-ui/tls/custom-cert.pem"
-    TELEMT_UI_TLS_KEY="/var/lib/telemt-ui/tls/custom-key.pem"
+    TELEMT_UI_TLS_CERT="$TLS_DIR_CONTAINER/custom-cert.pem"
+    TELEMT_UI_TLS_KEY="$TLS_DIR_CONTAINER/custom-key.pem"
     ;;
 esac
 
@@ -344,9 +584,17 @@ CONTAINER_NAME="$(current TELEMT_CONTAINER_NAME)"; [ -n "$CONTAINER_NAME" ] || C
 RESTART_MODE="$(current TELEMT_RESTART_MODE)"; [ -n "$RESTART_MODE" ] || RESTART_MODE=docker
 VERSION="$(current TELEMT_UI_VERSION)"; [ -n "$VERSION" ] || VERSION=dev
 ADMIN_PASSWORD="$(current TELEMT_UI_ADMIN_PASSWORD)"
-TRUSTED_PROXIES="$(current TELEMT_UI_TRUSTED_PROXIES)"
+SESSION_TTL="$(current TELEMT_UI_SESSION_TTL)"; [ -n "$SESSION_TTL" ] || SESSION_TTL=168h
+DOCKER_SOCKET="$(current TELEMT_UI_DOCKER_SOCKET)"; [ -n "$DOCKER_SOCKET" ] || DOCKER_SOCKET=/var/run/docker.sock
+TELEMT_TIMEOUT="$(current TELEMT_UI_TELEMT_TIMEOUT)"; [ -n "$TELEMT_TIMEOUT" ] || TELEMT_TIMEOUT=10s
+TELEMT_RESTART_TIMEOUT="$(current TELEMT_UI_TELEMT_RESTART_TIMEOUT)"; [ -n "$TELEMT_RESTART_TIMEOUT" ] || TELEMT_RESTART_TIMEOUT=60s
+GEOIP_DIR="$(current TELEMT_UI_GEOIP_DIR)"; [ -n "$GEOIP_DIR" ] || GEOIP_DIR=/var/lib/telemt-ui/geoip
+GEOIP_BUNDLED_DIR="$(current TELEMT_UI_GEOIP_BUNDLED_DIR)"; [ -n "$GEOIP_BUNDLED_DIR" ] || GEOIP_BUNDLED_DIR=/usr/share/telemt-ui/geoip
 GEOIP_CITY="$(current TELEMT_UI_GEOIP_CITY)"
 GEOIP_ASN="$(current TELEMT_UI_GEOIP_ASN)"
+GEOIP_UPDATE_URL="$(current TELEMT_UI_GEOIP_UPDATE_URL)"; [ -n "$GEOIP_UPDATE_URL" ] || GEOIP_UPDATE_URL="https://github.com/sapics/ip-location-db/releases/download/latest"
+GEOIP_UPDATE_FALLBACK_URL="$(current TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL)"
+GEOIP_UPDATE_INTERVAL="$(current TELEMT_UI_GEOIP_UPDATE_INTERVAL)"; [ -n "$GEOIP_UPDATE_INTERVAL" ] || GEOIP_UPDATE_INTERVAL=24h
 umask 077
 cat >"$ENV_FILE.tmp" <<EOF
 # Сгенерировано install.sh $(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -357,20 +605,30 @@ TELEMT_UI_BASE_URL=$(sh_quote "$TELEMT_UI_BASE_URL")
 TELEMT_UI_ALLOWED_CIDRS=$(sh_quote "$TELEMT_UI_ALLOWED_CIDRS")
 TELEMT_UI_TRUSTED_PROXIES=$(sh_quote "$TRUSTED_PROXIES")
 TELEMT_UI_LOG_LEVEL=$(sh_quote "$LOG_LEVEL")
+TELEMT_UI_SESSION_TTL=$(sh_quote "$SESSION_TTL")
 TELEMT_UI_DB_PATH=$(sh_quote "/var/lib/telemt-ui/telemt-ui.db")
 TELEMT_UI_BACKUP_DIR=$(sh_quote "/var/lib/telemt-ui/backups")
+TELEMT_UI_DOCKER_SOCKET=$(sh_quote "$DOCKER_SOCKET")
+TELEMT_UI_TELEMT_TIMEOUT=$(sh_quote "$TELEMT_TIMEOUT")
+TELEMT_UI_TELEMT_RESTART_TIMEOUT=$(sh_quote "$TELEMT_RESTART_TIMEOUT")
 TELEMT_UI_ADMIN_PASSWORD=$(sh_quote "$ADMIN_PASSWORD")
 TELEMT_UI_SECRET_KEY=$(sh_quote "$TELEMT_UI_SECRET_KEY")
 TELEMT_UI_TOTP_KEY=$(sh_quote "$TELEMT_UI_TOTP_KEY")
 TELEMT_UI_TLS_MODE=$(sh_quote "$TLS_MODE")
 TELEMT_UI_TLS_CERT=$(sh_quote "$TELEMT_UI_TLS_CERT")
 TELEMT_UI_TLS_KEY=$(sh_quote "$TELEMT_UI_TLS_KEY")
+TELEMT_UI_TLS_DIR=$(sh_quote "$TLS_DIR_CONTAINER")
 TELEMT_UI_TLS_CERT_SRC=$(sh_quote "$src_cert")
 TELEMT_UI_TLS_KEY_SRC=$(sh_quote "$src_key")
 TELEMT_UI_COLLECT_INTERVAL=$(sh_quote "$COLLECT_INTERVAL")
 TELEMT_UI_RETENTION=$(sh_quote "$RETENTION")
+TELEMT_UI_GEOIP_DIR=$(sh_quote "$GEOIP_DIR")
+TELEMT_UI_GEOIP_BUNDLED_DIR=$(sh_quote "$GEOIP_BUNDLED_DIR")
 TELEMT_UI_GEOIP_CITY=$(sh_quote "$GEOIP_CITY")
 TELEMT_UI_GEOIP_ASN=$(sh_quote "$GEOIP_ASN")
+TELEMT_UI_GEOIP_UPDATE_URL=$(sh_quote "$GEOIP_UPDATE_URL")
+TELEMT_UI_GEOIP_UPDATE_FALLBACK_URL=$(sh_quote "$GEOIP_UPDATE_FALLBACK_URL")
+TELEMT_UI_GEOIP_UPDATE_INTERVAL=$(sh_quote "$GEOIP_UPDATE_INTERVAL")
 TELEMT_API_URL=$(sh_quote "$TELEMT_API_URL")
 TELEMT_API_TOKEN=$(sh_quote "$TELEMT_API_TOKEN")
 TELEMT_DEFAULT_USER_SECRET=$(sh_quote "$TELEMT_DEFAULT_USER_SECRET")
@@ -426,9 +684,14 @@ sync_telemt_toml() {
       return (s == "" || s == "..." || s == "__API_TOKEN__" || s == "__DEFAULT_USER_SECRET__")
     }
     BEGIN { in_section = 0; header_seen = 0; found = 0 }
+    { sub(/\r$/, "", $0) }
     /^[ \t]*\[/ {
       if (in_section && !found) { print key " = " value; found = 1 }
-      in_section = ($0 == section)
+      hdr = $0
+      sub(/[ \t]*#.*$/, "", hdr)
+      sub(/^[ \t]+/, "", hdr)
+      sub(/[ \t]+$/, "", hdr)
+      in_section = (hdr == section)
       if (in_section) header_seen = 1
       print
       next
@@ -488,6 +751,24 @@ fi
 
 log "Запуск контейнеров"
 docker compose -f "$COMPOSE_FILE" up -d --build --remove-orphans
+
+log "Ожидание готовности telemt"
+telemt_ready=0
+for _ in $(seq 1 90); do
+  state="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)"
+  if [ "$state" = "healthy" ]; then
+    telemt_ready=1
+    break
+  fi
+  case "$state" in
+    unhealthy|exited|dead) break ;;
+  esac
+  sleep 1
+done
+if [ "$telemt_ready" -ne 1 ]; then
+  docker compose -f "$COMPOSE_FILE" logs --tail 40 telemt >&2 || true
+  die "telemt не готов; смотрите: docker compose -f deploy/docker-compose.yml logs telemt"
+fi
 
 log "Ожидание готовности telemt-ui"
 ready=0
